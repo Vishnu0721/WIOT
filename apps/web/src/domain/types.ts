@@ -1,0 +1,131 @@
+/** Domain models for the wIoT portal. Pure data — no UI or I/O. */
+
+export const UserRole = {
+  Admin: 'admin',
+  Viewer: 'viewer',
+} as const
+
+export type UserRole = (typeof UserRole)[keyof typeof UserRole]
+
+export const DevicePlatform = {
+  Windows: 'windows',
+  Linux: 'linux',
+} as const
+
+export type DevicePlatform = (typeof DevicePlatform)[keyof typeof DevicePlatform]
+
+export const DeviceStatus = {
+  Online: 'online',
+  Offline: 'offline',
+  Degraded: 'degraded',
+} as const
+
+export type DeviceStatus = (typeof DeviceStatus)[keyof typeof DeviceStatus]
+
+export const MetricKind = {
+  Cpu: 'cpu',
+  Memory: 'memory',
+  Threads: 'threads',
+  NetworkLatency: 'network_latency',
+  UserApps: 'user_apps',
+  RdpSessions: 'rdp_sessions',
+} as const
+
+export type MetricKind = (typeof MetricKind)[keyof typeof MetricKind]
+
+export const AlertSeverity = {
+  Info: 'info',
+  Warning: 'warning',
+  Critical: 'critical',
+} as const
+
+export type AlertSeverity = (typeof AlertSeverity)[keyof typeof AlertSeverity]
+
+export interface User {
+  id: string
+  email: string
+  displayName: string
+  role: UserRole
+  createdAt: string
+}
+
+export interface AuthSession {
+  user: User
+  token: string
+  expiresAt: string
+}
+
+export interface DeviceVitals {
+  cpuPercent: number
+  memoryPercent: number
+  threadCount: number
+  networkLatencyMs: number
+  runningAppCount: number
+  /** Present only for Windows devices when collected. */
+  rdpSessionCount?: number
+}
+
+export interface Device {
+  id: string
+  name: string
+  hostname: string
+  platform: DevicePlatform
+  status: DeviceStatus
+  lastSeenAt: string
+  vitals: DeviceVitals
+  tags: string[]
+}
+
+export interface MetricSample {
+  deviceId: string
+  kind: MetricKind
+  value: number
+  unit: string
+  recordedAt: string
+}
+
+export interface RunningApp {
+  name: string
+  pid: number
+  cpuPercent: number
+  memoryMb: number
+}
+
+export interface Alert {
+  id: string
+  deviceId: string
+  deviceName: string
+  severity: AlertSeverity
+  title: string
+  message: string
+  createdAt: string
+  acknowledged: boolean
+}
+
+export interface LoginCredentials {
+  email: string
+  password: string
+}
+
+export interface ServiceResult<T> {
+  ok: true
+  data: T
+}
+
+export interface ServiceError {
+  ok: false
+  error: {
+    code: string
+    message: string
+  }
+}
+
+export type ServiceResponse<T> = ServiceResult<T> | ServiceError
+
+export function ok<T>(data: T): ServiceResult<T> {
+  return { ok: true, data }
+}
+
+export function fail(code: string, message: string): ServiceError {
+  return { ok: false, error: { code, message } }
+}
