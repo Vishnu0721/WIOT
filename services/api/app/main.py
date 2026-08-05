@@ -1,9 +1,32 @@
-from fastapi import FastAPI, HTTPException
+from __future__ import annotations
+
+import logging
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from app.config import get_settings
-from app.errors import AppError, app_error_handler, http_error_handler
+from app.errors import AppError, app_error_handler, error_body, http_error_handler
+from app.realtime.publisher import shutdown_realtime_publisher
 from app.routers import alerts, auth, commands, devices, health, telemetry, users
+
+logger = logging.getLogger("wiot.api")
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
+    )
+    logger.info("wIoT API starting (storage=memory)")
+    try:
+        yield
+    finally:
+        shutdown_realtime_publisher()
+        logger.info("wIoT API shutdown complete")
 
 
 def create_app() -> FastAPI:
@@ -12,9 +35,10 @@ def create_app() -> FastAPI:
         title=settings.app_name,
         version="0.1.0",
         description=(
-            "wIoT Part 2 Phase 1 — FastAPI foundation with in-memory storage. "
+            "wIoT API — FastAPI with in-memory storage (Phase 1) and realtime notify (Phase 3). "
             "MongoDB arrives in Phase 2."
         ),
+        lifespan=lifespan,
     )
 
     application.add_middleware(
@@ -27,6 +51,14 @@ def create_app() -> FastAPI:
 
     application.add_exception_handler(AppError, app_error_handler)
     application.add_exception_handler(HTTPException, http_error_handler)
+
+    @application.exception_handler(Exception)
+    async def unhandled_error_handler(_request: Request, exc: Exception) -> JSONResponse:
+        logger.exception("Unhandled API error: %s", exc)
+        return JSONResponse(
+            status_code=500,
+            content=error_body("INTERNAL_ERROR", "An unexpected server error occurred."),
+        )
 
     application.include_router(health.router)
     application.include_router(auth.router, prefix="/api/v1")

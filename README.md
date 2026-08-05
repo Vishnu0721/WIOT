@@ -19,7 +19,16 @@ Centralized device monitoring and remote management platform. Planned domain: [w
 **Phase 1** — FastAPI foundation complete  
 **Phase 2** — MongoDB (waiting on client Atlas)  
 **Phase 3** — Realtime complete (API notify → Socket.IO)  
-**Phase 4** — Portal wiring (next)
+**Phase 4** — Portal wiring (next)  
+**Stability pass** — see `docs/STABILITY.md`
+
+### Stable local runners
+
+```powershell
+.\scripts\start-api.ps1
+.\scripts\start-realtime.ps1
+.\scripts\smoke-all.ps1
+```
 
 ## Quick start (portal)
 

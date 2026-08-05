@@ -1,9 +1,11 @@
 import express from 'express'
 import { createServer } from 'node:http'
 import { Server } from 'socket.io'
-import { config } from './config.js'
+import { config, RealtimeEvent } from './config.js'
 import { verifyAccessToken } from './auth.js'
 import { createBroadcaster } from './broadcaster.js'
+
+const ALLOWED_EVENTS = new Set(Object.values(RealtimeEvent))
 
 export function createRealtimeApp() {
   const app = express()
@@ -16,6 +18,10 @@ export function createRealtimeApp() {
       methods: ['GET', 'POST'],
       credentials: true,
     },
+    pingInterval: 20000,
+    pingTimeout: 20000,
+    connectTimeout: 10000,
+    maxHttpBufferSize: 1e6,
   })
 
   const broadcaster = createBroadcaster(io)
@@ -28,14 +34,11 @@ export function createRealtimeApp() {
         service: 'wIoT Realtime',
         connections: io.engine.clientsCount,
         orgRoom: config.orgRoom,
+        version: '0.1.0',
       },
     })
   })
 
-  /**
-   * Internal notify endpoint — called by FastAPI after writes.
-   * Protected by shared notify key (not end-user JWT).
-   */
   app.post('/internal/notify', (req, res) => {
     const key = req.header('X-Realtime-Key')
     if (!key || key !== config.notifyKey) {
@@ -50,13 +53,12 @@ export function createRealtimeApp() {
     }
 
     try {
-      const result = broadcaster.publish({
-        event: req.body?.event,
-        payload: req.body?.payload,
-        deviceId: req.body?.deviceId ?? null,
-        rooms: Array.isArray(req.body?.rooms) ? req.body.rooms : undefined,
+      const messages = normalizeNotifyBody(req.body)
+      const results = messages.map((message) => broadcaster.publish(message))
+      res.json({
+        ok: true,
+        data: results.length === 1 ? results[0] : { batch: results },
       })
-      res.json({ ok: true, data: result })
     } catch (error) {
       const statusCode = error.statusCode ?? 500
       res.status(statusCode).json({
@@ -67,6 +69,26 @@ export function createRealtimeApp() {
         },
       })
     }
+  })
+
+  app.use((error, _req, res, _next) => {
+    if (error?.type === 'entity.parse.failed') {
+      res.status(400).json({
+        ok: false,
+        error: {
+          code: 'BAD_JSON',
+          message: 'Request body must be valid JSON.',
+        },
+      })
+      return
+    }
+    res.status(500).json({
+      ok: false,
+      error: {
+        code: 'INTERNAL_ERROR',
+        message: 'Unexpected realtime server error.',
+      },
+    })
   })
 
   io.use(async (socket, next) => {
@@ -108,6 +130,12 @@ export function createRealtimeApp() {
         }
         return
       }
+      if (deviceId.trim().length > 128) {
+        if (typeof ack === 'function') {
+          ack({ ok: false, error: 'deviceId too long' })
+        }
+        return
+      }
       const room = `device:${deviceId.trim()}`
       socket.join(room)
       if (typeof ack === 'function') {
@@ -123,9 +151,56 @@ export function createRealtimeApp() {
         ack({ ok: true })
       }
     })
+
+    socket.on('error', (err) => {
+      console.warn('socket error', socket.id, err?.message ?? err)
+    })
   })
 
   return { app, httpServer, io, broadcaster }
+}
+
+function normalizeNotifyBody(body) {
+  if (!body || typeof body !== 'object') {
+    const error = new Error('Notify body must be a JSON object.')
+    error.statusCode = 400
+    throw error
+  }
+
+  if (Array.isArray(body.events)) {
+    if (body.events.length === 0) {
+      const error = new Error('events array must not be empty.')
+      error.statusCode = 400
+      throw error
+    }
+    if (body.events.length > 20) {
+      const error = new Error('Too many events in one notify call.')
+      error.statusCode = 400
+      throw error
+    }
+    return body.events.map((item) => validateEventMessage(item))
+  }
+
+  return [validateEventMessage(body)]
+}
+
+function validateEventMessage(message) {
+  if (!message || typeof message !== 'object') {
+    const error = new Error('Each event must be an object.')
+    error.statusCode = 400
+    throw error
+  }
+  if (!ALLOWED_EVENTS.has(message.event)) {
+    const error = new Error(`Unsupported event: ${message.event}`)
+    error.statusCode = 400
+    throw error
+  }
+  return {
+    event: message.event,
+    payload: message.payload ?? {},
+    deviceId: message.deviceId ?? null,
+    rooms: Array.isArray(message.rooms) ? message.rooms : undefined,
+  }
 }
 
 function extractBearer(header) {

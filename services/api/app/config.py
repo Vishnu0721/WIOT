@@ -1,11 +1,16 @@
 from functools import lru_cache
+from pathlib import Path
 
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_API_ROOT = Path(__file__).resolve().parent.parent
+_ENV_FILE = _API_ROOT / ".env"
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=str(_ENV_FILE) if _ENV_FILE.exists() else ".env",
         env_file_encoding="utf-8",
         env_prefix="WIOT_",
         extra="ignore",
@@ -14,14 +19,22 @@ class Settings(BaseSettings):
     app_name: str = "wIoT API"
     env: str = "development"
     secret_key: str = "change-me-phase1-dev-secret-key"
-    access_token_minutes: int = 480
+    access_token_minutes: int = Field(default=480, ge=5, le=60 * 24 * 14)
     agent_api_key: str = "wiot-agent-dev-key"
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     algorithm: str = "HS256"
     realtime_enabled: bool = True
     realtime_url: str = "http://127.0.0.1:8010"
     realtime_notify_key: str = "wiot-realtime-notify-dev-key"
-    realtime_timeout_seconds: float = 1.5
+    realtime_timeout_seconds: float = Field(default=1.5, ge=0.2, le=10.0)
+
+    @field_validator("secret_key", "agent_api_key", "realtime_notify_key")
+    @classmethod
+    def non_empty_secret(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Secret values must not be empty")
+        return cleaned
 
     @property
     def cors_origin_list(self) -> list[str]:

@@ -84,19 +84,23 @@ class TelemetryService:
             self._uow.telemetry.mark_batch(batch.batch_id)
 
         device_payload = device.model_dump(by_alias=True, mode="json")
-        self._publisher.publish(
-            event="device.updated",
-            device_id=device.id,
-            payload={"device": device_payload},
-        )
-        self._publisher.publish(
-            event="telemetry.batch",
-            device_id=device.id,
-            payload={
-                "deviceId": device.id,
-                "inserted": inserted,
-                "batchId": batch.batch_id,
-            },
+        self._publisher.publish_many(
+            [
+                {
+                    "event": "device.updated",
+                    "deviceId": device.id,
+                    "payload": {"device": device_payload},
+                },
+                {
+                    "event": "telemetry.batch",
+                    "deviceId": device.id,
+                    "payload": {
+                        "deviceId": device.id,
+                        "inserted": inserted,
+                        "batchId": batch.batch_id,
+                    },
+                },
+            ]
         )
 
         return {

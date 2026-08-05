@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 from math import sin
+import threading
 
 from app.repositories.interfaces import (
     IAlertRepository,
@@ -26,6 +27,9 @@ from app.schemas import (
 )
 from app.security.passwords import hash_password
 
+# Single-process memory store lock — protects concurrent FastAPI workers/threads.
+_STORE_LOCK = threading.RLock()
+
 
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
@@ -40,23 +44,26 @@ class MemoryUserRepository(IUserRepository):
             self._users[user.id] = user
 
     def list_users(self) -> list[UserOut]:
-        return [
-            UserOut.model_validate(user.model_dump(by_alias=True))
-            for user in sorted(self._users.values(), key=lambda u: u.email)
-        ]
+        with _STORE_LOCK:
+            return [
+                UserOut.model_validate(user.model_dump(by_alias=True))
+                for user in sorted(self._users.values(), key=lambda u: u.email)
+            ]
 
     def get_by_email(self, email: str) -> UserRecord | None:
-        needle = email.strip().lower()
-        for user in self._users.values():
-            if user.email.lower() == needle:
-                return user
-        return None
+        with _STORE_LOCK:
+            needle = email.strip().lower()
+            for user in self._users.values():
+                if user.email.lower() == needle:
+                    return user
+            return None
 
     def get_by_id(self, user_id: str) -> UserOut | None:
-        user = self._users.get(user_id)
-        if not user:
-            return None
-        return UserOut.model_validate(user.model_dump(by_alias=True))
+        with _STORE_LOCK:
+            user = self._users.get(user_id)
+            if not user:
+                return None
+            return UserOut.model_validate(user.model_dump(by_alias=True))
 
 
 class MemoryDeviceRepository(IDeviceRepository):
@@ -68,14 +75,17 @@ class MemoryDeviceRepository(IDeviceRepository):
             self._devices[device.id] = device
 
     def list_devices(self) -> list[DeviceOut]:
-        return sorted(self._devices.values(), key=lambda d: d.name.lower())
+        with _STORE_LOCK:
+            return sorted(self._devices.values(), key=lambda d: d.name.lower())
 
     def get_device(self, device_id: str) -> DeviceOut | None:
-        return self._devices.get(device_id)
+        with _STORE_LOCK:
+            return self._devices.get(device_id)
 
     def upsert_device(self, device: DeviceOut) -> DeviceOut:
-        self._devices[device.id] = device
-        return device
+        with _STORE_LOCK:
+            self._devices[device.id] = device
+            return device
 
 
 class MemoryTelemetryRepository(ITelemetryRepository):
@@ -91,8 +101,9 @@ class MemoryTelemetryRepository(ITelemetryRepository):
         self._apps[device_id] = apps
 
     def add_samples(self, samples: list[MetricSampleOut]) -> int:
-        self._samples.extend(samples)
-        return len(samples)
+        with _STORE_LOCK:
+            self._samples.extend(samples)
+            return len(samples)
 
     def list_history(
         self,
@@ -100,26 +111,31 @@ class MemoryTelemetryRepository(ITelemetryRepository):
         *,
         since: datetime,
     ) -> list[MetricSampleOut]:
-        return sorted(
-            [
-                sample
-                for sample in self._samples
-                if sample.device_id == device_id and sample.recorded_at >= since
-            ],
-            key=lambda s: s.recorded_at,
-        )
+        with _STORE_LOCK:
+            return sorted(
+                [
+                    sample
+                    for sample in self._samples
+                    if sample.device_id == device_id and sample.recorded_at >= since
+                ],
+                key=lambda s: s.recorded_at,
+            )
 
     def set_running_apps(self, device_id: str, apps: list[RunningAppOut]) -> None:
-        self._apps[device_id] = apps
+        with _STORE_LOCK:
+            self._apps[device_id] = apps
 
     def get_running_apps(self, device_id: str) -> list[RunningAppOut]:
-        return list(self._apps.get(device_id, []))
+        with _STORE_LOCK:
+            return list(self._apps.get(device_id, []))
 
     def has_batch(self, batch_id: str) -> bool:
-        return batch_id in self._batches
+        with _STORE_LOCK:
+            return batch_id in self._batches
 
     def mark_batch(self, batch_id: str) -> None:
-        self._batches.add(batch_id)
+        with _STORE_LOCK:
+            self._batches.add(batch_id)
 
 
 class MemoryAlertRepository(IAlertRepository):
@@ -131,18 +147,21 @@ class MemoryAlertRepository(IAlertRepository):
             self._alerts[alert.id] = alert
 
     def list_alerts(self) -> list[AlertOut]:
-        return sorted(
-            self._alerts.values(),
-            key=lambda a: a.created_at,
-            reverse=True,
-        )
+        with _STORE_LOCK:
+            return sorted(
+                self._alerts.values(),
+                key=lambda a: a.created_at,
+                reverse=True,
+            )
 
     def get_alert(self, alert_id: str) -> AlertOut | None:
-        return self._alerts.get(alert_id)
+        with _STORE_LOCK:
+            return self._alerts.get(alert_id)
 
     def save_alert(self, alert: AlertOut) -> AlertOut:
-        self._alerts[alert.id] = alert
-        return alert
+        with _STORE_LOCK:
+            self._alerts[alert.id] = alert
+            return alert
 
 
 class MemoryCommandRepository(ICommandRepository):
@@ -150,18 +169,21 @@ class MemoryCommandRepository(ICommandRepository):
         self._commands: dict[str, CommandOut] = {}
 
     def create(self, command: CommandOut) -> CommandOut:
-        self._commands[command.id] = command
-        return command
+        with _STORE_LOCK:
+            self._commands[command.id] = command
+            return command
 
     def list_for_device(self, device_id: str) -> list[CommandOut]:
-        return sorted(
-            [c for c in self._commands.values() if c.device_id == device_id],
-            key=lambda c: c.created_at,
-            reverse=True,
-        )
+        with _STORE_LOCK:
+            return sorted(
+                [c for c in self._commands.values() if c.device_id == device_id],
+                key=lambda c: c.created_at,
+                reverse=True,
+            )
 
     def get(self, command_id: str) -> CommandOut | None:
-        return self._commands.get(command_id)
+        with _STORE_LOCK:
+            return self._commands.get(command_id)
 
 
 class MemoryUnitOfWork(UnitOfWork):
