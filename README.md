@@ -7,13 +7,19 @@ Centralized device monitoring and remote management platform. Planned domain: [w
 | Path | Purpose |
 |------|---------|
 | `apps/web` | Part 1 — Unified Web Portal (React) |
-| Agent / API | Part 2 — deferred |
+| `services/api` | Part 2 Phase 1 — FastAPI (in-memory) |
+| `services/realtime` | Part 2 Phase 3 — Socket.IO gateway |
 
 ## Part 1 status
 
-**Phase A** — foundation complete  
-**Phase B** — core screens complete  
-**Phase C** — harden complete (skeletons, responsive/a11y polish, lazy charts/routes, smoke checks)
+**Phase A / B / C** — portal complete (mock data)
+
+## Part 2 status
+
+**Phase 1** — FastAPI foundation complete  
+**Phase 2** — MongoDB (waiting on client Atlas)  
+**Phase 3** — Realtime complete (API notify → Socket.IO)  
+**Phase 4** — Portal wiring (next)
 
 ## Quick start (portal)
 
@@ -32,12 +38,27 @@ Open the printed local URL (usually `http://localhost:5173`).
 | `admin@wiot.app` | `wiot-demo` | admin |
 | `viewer@wiot.app` | `wiot-demo` | viewer |
 
-### Useful commands
+## Quick start (API)
 
 ```bash
-cd apps/web
-npm run dev      # start local server
-npm run build    # typecheck + production build
-npm run preview  # serve production build
-npm run lint     # lint source
+cd services/api
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+uvicorn app.main:app --reload --port 8000
 ```
+
+- Docs: http://127.0.0.1:8000/docs  
+- Health: http://127.0.0.1:8000/health  
+
+## Quick start (Realtime)
+
+```bash
+cd services/realtime
+npm install
+npm run dev
+```
+
+- Health: http://127.0.0.1:8010/health  
+- Smoke (API + realtime running): `npm run smoke`  
+- Keep `WIOT_SECRET_KEY` identical in API and realtime `.env` files

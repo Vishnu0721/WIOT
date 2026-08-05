@@ -1,0 +1,173 @@
+from datetime import datetime
+from enum import Enum
+from typing import Generic, Literal, TypeVar
+
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
+
+
+class UserRole(str, Enum):
+    ADMIN = "admin"
+    VIEWER = "viewer"
+
+
+class DevicePlatform(str, Enum):
+    WINDOWS = "windows"
+    LINUX = "linux"
+
+
+class DeviceStatus(str, Enum):
+    ONLINE = "online"
+    OFFLINE = "offline"
+    DEGRADED = "degraded"
+
+
+class MetricKind(str, Enum):
+    CPU = "cpu"
+    MEMORY = "memory"
+    THREADS = "threads"
+    NETWORK_LATENCY = "network_latency"
+    USER_APPS = "user_apps"
+    RDP_SESSIONS = "rdp_sessions"
+
+
+class AlertSeverity(str, Enum):
+    INFO = "info"
+    WARNING = "warning"
+    CRITICAL = "critical"
+
+
+class CommandType(str, Enum):
+    RESTART = "restart"
+    OTA = "ota"
+    RDP_RESET = "rdp_reset"
+
+
+class CommandStatus(str, Enum):
+    QUEUED = "queued"
+    SENT = "sent"
+    ACKED = "acked"
+    FAILED = "failed"
+
+
+class ApiModel(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+        serialize_by_alias=True,
+        from_attributes=True,
+    )
+
+
+class DeviceVitals(ApiModel):
+    cpu_percent: float = Field(alias="cpuPercent")
+    memory_percent: float = Field(alias="memoryPercent")
+    thread_count: int = Field(alias="threadCount")
+    network_latency_ms: float = Field(alias="networkLatencyMs")
+    running_app_count: int = Field(alias="runningAppCount")
+    rdp_session_count: int | None = Field(default=None, alias="rdpSessionCount")
+
+
+class UserOut(ApiModel):
+    id: str
+    email: EmailStr
+    display_name: str = Field(alias="displayName")
+    role: UserRole
+    created_at: datetime = Field(alias="createdAt")
+
+
+class DeviceOut(ApiModel):
+    id: str
+    name: str
+    hostname: str
+    platform: DevicePlatform
+    status: DeviceStatus
+    last_seen_at: datetime = Field(alias="lastSeenAt")
+    vitals: DeviceVitals
+    tags: list[str]
+
+
+class MetricSampleOut(ApiModel):
+    device_id: str = Field(alias="deviceId")
+    kind: MetricKind
+    value: float
+    unit: str
+    recorded_at: datetime = Field(alias="recordedAt")
+
+
+class RunningAppOut(ApiModel):
+    name: str
+    pid: int
+    cpu_percent: float = Field(alias="cpuPercent")
+    memory_mb: float = Field(alias="memoryMb")
+
+
+class AlertOut(ApiModel):
+    id: str
+    device_id: str = Field(alias="deviceId")
+    device_name: str = Field(alias="deviceName")
+    severity: AlertSeverity
+    title: str
+    message: str
+    created_at: datetime = Field(alias="createdAt")
+    acknowledged: bool
+
+
+class CommandOut(ApiModel):
+    id: str
+    device_id: str = Field(alias="deviceId")
+    type: CommandType
+    status: CommandStatus
+    requested_by: str = Field(alias="requestedBy")
+    created_at: datetime = Field(alias="createdAt")
+    note: str | None = None
+
+
+class LoginRequest(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=1)
+
+
+class AuthSessionOut(ApiModel):
+    user: UserOut
+    token: str
+    expires_at: datetime = Field(alias="expiresAt")
+
+
+class TelemetryReadingIn(ApiModel):
+    kind: MetricKind
+    value: float
+    unit: str
+    recorded_at: datetime | None = Field(default=None, alias="recordedAt")
+
+
+class TelemetryBatchIn(ApiModel):
+    device_id: str = Field(alias="deviceId")
+    hostname: str | None = None
+    platform: DevicePlatform | None = None
+    status: DeviceStatus | None = None
+    vitals: DeviceVitals | None = None
+    readings: list[TelemetryReadingIn] = Field(default_factory=list)
+    running_apps: list[RunningAppOut] = Field(
+        default_factory=list,
+        alias="runningApps",
+    )
+    batch_id: str | None = Field(default=None, alias="batchId")
+
+
+class CommandCreateIn(BaseModel):
+    type: CommandType
+    note: str | None = None
+
+
+T = TypeVar("T")
+
+
+class SuccessEnvelope(BaseModel, Generic[T]):
+    ok: Literal[True] = True
+    data: T
+
+
+class HealthOut(BaseModel):
+    status: str
+    service: str
+    env: str
+    storage: str
