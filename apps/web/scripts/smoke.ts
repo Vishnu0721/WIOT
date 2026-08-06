@@ -1,5 +1,5 @@
 /**
- * Phase C smoke checks — domain helpers + mock service contracts.
+ * Phase C + T4 smoke checks — domain helpers, mock services, nav mode reliability.
  * Run: npm run smoke
  */
 import assert from 'node:assert/strict'
@@ -9,6 +9,12 @@ import {
   formatPlatform,
   formatRelativeTime,
 } from '../src/shared/lib/format.ts'
+import {
+  isOverlayNavMode,
+  NAV_CLOSE_DELAY_MS,
+  navCloseDelayMs,
+  resolveNavMode,
+} from '../src/shared/lib/navMode.ts'
 import { createMockServices } from '../src/services/createServices.ts'
 import {
   DevicePlatform,
@@ -60,6 +66,18 @@ async function main() {
   assert.equal(averageVital(sampleDevices, 'cpuPercent'), 10)
   assert.equal(formatPlatform(DevicePlatform.Windows), 'Windows')
   assert.equal(formatRelativeTime(new Date().toISOString()), 'just now')
+
+  // Phase T4 — nav mode reliability contracts
+  assert.equal(resolveNavMode(false, true), 'drawer')
+  assert.equal(resolveNavMode(false, false), 'drawer')
+  assert.equal(resolveNavMode(true, true), 'hover')
+  assert.equal(resolveNavMode(true, false), 'pinned')
+  assert.equal(isOverlayNavMode('drawer'), true)
+  assert.equal(isOverlayNavMode('hover'), true)
+  assert.equal(isOverlayNavMode('pinned'), false)
+  assert.equal(navCloseDelayMs(false), NAV_CLOSE_DELAY_MS)
+  assert.equal(navCloseDelayMs(true), 0)
+  assert.ok(NAV_CLOSE_DELAY_MS >= 150 && NAV_CLOSE_DELAY_MS <= 250)
 
   const services = createMockServices()
 
@@ -114,7 +132,7 @@ async function main() {
     assert.ok(users.data.some((user) => user.role === UserRole.Viewer))
   }
 
-  console.log('Smoke checks passed.')
+  console.log('Smoke checks passed (Phase C + T4).')
 }
 
 main().catch((error: unknown) => {

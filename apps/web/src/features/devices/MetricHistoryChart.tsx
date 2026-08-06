@@ -72,7 +72,7 @@ export function MetricHistoryChart({ samples }: MetricHistoryChartProps) {
             type="monotone"
             dataKey="cpu"
             name="CPU %"
-            stroke="#0f6e6a"
+            stroke="#2f5f9e"
             strokeWidth={2}
             dot={false}
           />
@@ -80,7 +80,7 @@ export function MetricHistoryChart({ samples }: MetricHistoryChartProps) {
             type="monotone"
             dataKey="memory"
             name="Memory %"
-            stroke="#175cd3"
+            stroke="#5a7aa8"
             strokeWidth={2}
             dot={false}
           />
