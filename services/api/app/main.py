@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 from app.config import get_settings
 from app.errors import AppError, app_error_handler, error_body, http_error_handler
 from app.realtime.publisher import shutdown_realtime_publisher
+from app.repositories.mongo.client import close_mongo_client, is_mongo_configured
 from app.routers import alerts, auth, commands, devices, health, telemetry, users
 
 logger = logging.getLogger("wiot.api")
@@ -21,10 +22,13 @@ async def lifespan(_app: FastAPI):
         level=logging.INFO,
         format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
     )
-    logger.info("wIoT API starting (storage=memory)")
+    settings = get_settings()
+    storage = "mongo+memory" if is_mongo_configured(settings) else "memory"
+    logger.info("wIoT API starting (storage=%s)", storage)
     try:
         yield
     finally:
+        close_mongo_client()
         shutdown_realtime_publisher()
         logger.info("wIoT API shutdown complete")
 
@@ -35,8 +39,9 @@ def create_app() -> FastAPI:
         title=settings.app_name,
         version="0.1.0",
         description=(
-            "wIoT API — FastAPI with in-memory storage (Phase 1) and realtime notify (Phase 3). "
-            "MongoDB arrives in Phase 2."
+            "wIoT API — JWT auth, device inventory, telemetry. "
+            "Devices read from MongoDB Atlas when WIOT_MONGODB_URI / MONGODB_URI is set; "
+            "auth/alerts remain in-memory for local demo."
         ),
         lifespan=lifespan,
     )

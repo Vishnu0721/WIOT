@@ -1,11 +1,18 @@
+import os
 from functools import lru_cache
 from pathlib import Path
 
+from dotenv import load_dotenv
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _API_ROOT = Path(__file__).resolve().parent.parent
+_REPO_ROOT = _API_ROOT.parent.parent
 _ENV_FILE = _API_ROOT / ".env"
+
+# Allow agent-style root `.env` (MONGODB_URI) without forcing secrets into api/.env
+load_dotenv(_REPO_ROOT / ".env", override=False)
+load_dotenv(_ENV_FILE, override=True)
 
 
 class Settings(BaseSettings):
@@ -27,6 +34,9 @@ class Settings(BaseSettings):
     realtime_url: str = "http://127.0.0.1:8010"
     realtime_notify_key: str = "wiot-realtime-notify-dev-key"
     realtime_timeout_seconds: float = Field(default=1.5, ge=0.2, le=10.0)
+    mongodb_uri: str = ""
+    mongodb_database: str = "wiot"
+    mongodb_collection: str = "telemetry"
 
     @field_validator("secret_key", "agent_api_key", "realtime_notify_key")
     @classmethod
@@ -39,6 +49,26 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
+    @property
+    def resolved_mongodb_uri(self) -> str:
+        return (self.mongodb_uri or os.getenv("MONGODB_URI") or "").strip()
+
+    @property
+    def resolved_mongodb_database(self) -> str:
+        return (
+            self.mongodb_database
+            or os.getenv("DATABASE_NAME")
+            or "wiot"
+        ).strip()
+
+    @property
+    def resolved_mongodb_collection(self) -> str:
+        return (
+            self.mongodb_collection
+            or os.getenv("COLLECTION_NAME")
+            or "telemetry"
+        ).strip()
 
 
 @lru_cache

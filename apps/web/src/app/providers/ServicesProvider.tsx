@@ -1,6 +1,6 @@
 import { useMemo, type ReactNode } from 'react'
 import type { AppServices } from '@/services/interfaces'
-import { createMockServices } from '@/services/createServices'
+import { createServices } from '@/services/createServices'
 import { ServicesContext } from '@/app/providers/ServicesContext'
 
 interface ServicesProviderProps {
@@ -12,7 +12,7 @@ export function ServicesProvider({
   children,
   services,
 }: ServicesProviderProps) {
-  const value = useMemo(() => services ?? createMockServices(), [services])
+  const value = useMemo(() => services ?? createServices(), [services])
 
   return (
     <ServicesContext.Provider value={value}>

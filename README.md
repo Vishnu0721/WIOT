@@ -17,10 +17,17 @@ Centralized device monitoring and remote management platform. Planned domain: [w
 ## Part 2 status
 
 **Phase 1** — FastAPI foundation complete  
-**Phase 2** — MongoDB (waiting on client Atlas)  
+**Phase 2** — MongoDB Atlas device reads (OS agent `wiot.telemetry`) when `MONGODB_URI` / `WIOT_MONGODB_URI` is set  
 **Phase 3** — Realtime complete (API notify → Socket.IO)  
-**Phase 4** — Portal wiring (next)  
+**Phase 4** — Portal HTTP wiring (`VITE_USE_API=true`)  
 **Stability pass** — see `docs/STABILITY.md`
+
+### Show Atlas devices in the portal
+
+1. Keep repo-root `.env` with `MONGODB_URI` (gitignored), or set `WIOT_MONGODB_URI` in `services/api/.env`.
+2. Start API: `.\scripts\start-api.ps1` (or `uvicorn` from `services/api`).
+3. Portal: `cd apps/web` → ensure `.env` has `VITE_USE_API=true` → `npm run dev`.
+4. Login: `admin@wiot.app` / `wiot-demo` — Devices/Dashboard load latest agent telemetry from Atlas.
 
 ### Stable local runners
 

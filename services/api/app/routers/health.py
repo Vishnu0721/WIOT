@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends
 import httpx
 
 from app.config import Settings, get_settings
+from app.repositories.mongo.client import is_mongo_configured, ping_mongo
 from app.schemas import HealthOut, SuccessEnvelope
 
 router = APIRouter(tags=["health"])
@@ -26,12 +27,28 @@ def _realtime_status(settings: Settings) -> dict:
         return {"configured": True, "reachable": False, "status": "unreachable"}
 
 
+def _storage_status(settings: Settings) -> dict:
+    if not is_mongo_configured(settings):
+        return {"mode": "memory", "mongoConfigured": False, "mongoReachable": False}
+    reachable = ping_mongo(settings)
+    return {
+        "mode": "mongo+memory" if reachable else "memory-fallback",
+        "mongoConfigured": True,
+        "mongoReachable": reachable,
+        "database": settings.resolved_mongodb_database,
+        "collection": settings.resolved_mongodb_collection,
+    }
+
+
 @router.get("/health", response_model=SuccessEnvelope[dict])
 def health(settings: Settings = Depends(get_settings)) -> SuccessEnvelope[dict]:
     realtime = _realtime_status(settings)
+    storage = _storage_status(settings)
     overall = "ok"
     # API itself is healthy even if realtime is down (degraded, not failed).
     if realtime["configured"] and not realtime["reachable"]:
+        overall = "degraded"
+    if storage["mongoConfigured"] and not storage["mongoReachable"]:
         overall = "degraded"
 
     return SuccessEnvelope(
@@ -39,7 +56,8 @@ def health(settings: Settings = Depends(get_settings)) -> SuccessEnvelope[dict]:
             "status": overall,
             "service": settings.app_name,
             "env": settings.env,
-            "storage": "memory",
+            "storage": storage["mode"],
+            "storageDetail": storage,
             "realtime": realtime,
             "version": "0.1.0",
         }
@@ -48,11 +66,12 @@ def health(settings: Settings = Depends(get_settings)) -> SuccessEnvelope[dict]:
 
 @router.get("/health/live", response_model=SuccessEnvelope[HealthOut])
 def liveness(settings: Settings = Depends(get_settings)) -> SuccessEnvelope[HealthOut]:
+    storage = _storage_status(settings)
     return SuccessEnvelope(
         data=HealthOut(
             status="ok",
             service=settings.app_name,
             env=settings.env,
-            storage="memory",
+            storage=storage["mode"],
         )
     )
