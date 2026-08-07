@@ -17,7 +17,9 @@ const filters: { id: Filter; label: string }[] = [
 
 export function DevicesPage() {
   const { devices } = useServices()
-  const query = useAsyncResource(() => devices.listDevices(), [devices])
+  const query = useAsyncResource(() => devices.listDevices(), [devices], {
+    invalidateOn: ['devices'],
+  })
   const [filter, setFilter] = useState<Filter>('all')
 
   const filtered = useMemo(() => {

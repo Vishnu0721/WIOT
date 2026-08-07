@@ -17,14 +17,17 @@ export function DeviceDetailPage() {
   const deviceQuery = useAsyncResource(
     () => devices.getDevice(deviceId),
     [devices, deviceId],
+    { invalidateOn: ['device', 'devices'] },
   )
   const historyQuery = useAsyncResource(
     () => devices.getMetricHistory(deviceId, 6),
     [devices, deviceId],
+    { invalidateOn: ['device'] },
   )
   const appsQuery = useAsyncResource(
     () => devices.getRunningApps(deviceId),
     [devices, deviceId],
+    { invalidateOn: ['device'] },
   )
 
   if (!deviceId) {

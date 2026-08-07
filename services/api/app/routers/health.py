@@ -37,6 +37,10 @@ def _storage_status(settings: Settings) -> dict:
         "mongoReachable": reachable,
         "database": settings.resolved_mongodb_database,
         "collection": settings.resolved_mongodb_collection,
+        "alertsCollection": settings.resolved_mongodb_alerts_collection,
+        "cepRulesCollection": settings.resolved_mongodb_cep_rules_collection,
+        "alertEvaluatorEnabled": settings.alert_evaluator_enabled,
+        "alertEvalSeconds": settings.alert_eval_seconds,
     }
 
 

@@ -100,6 +100,20 @@ export interface Alert {
   message: string
   createdAt: string
   acknowledged: boolean
+  ruleId?: string | null
+}
+
+export interface AssistantDeviceRef {
+  id: string
+  name: string
+  path: string
+}
+
+export interface AssistantChatReply {
+  reply: string
+  intent: string
+  devices: AssistantDeviceRef[]
+  provider: string
 }
 
 export interface LoginCredentials {

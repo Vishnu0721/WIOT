@@ -36,6 +36,20 @@ class AlertSeverity(str, Enum):
     CRITICAL = "critical"
 
 
+class CepMetric(str, Enum):
+    CPU_PERCENT = "cpu_percent"
+    MEMORY_PERCENT = "memory_percent"
+    OFFLINE_SECONDS = "offline_seconds"
+
+
+class CepOperator(str, Enum):
+    GT = "gt"
+    GTE = "gte"
+    LT = "lt"
+    LTE = "lte"
+    EQ = "eq"
+
+
 class CommandType(str, Enum):
     RESTART = "restart"
     OTA = "ota"
@@ -109,6 +123,49 @@ class AlertOut(ApiModel):
     message: str
     created_at: datetime = Field(alias="createdAt")
     acknowledged: bool
+    rule_id: str | None = Field(default=None, alias="ruleId")
+
+
+class CepRuleOut(ApiModel):
+    id: str
+    name: str
+    metric: CepMetric
+    operator: CepOperator
+    threshold: float
+    severity: AlertSeverity
+    enabled: bool = True
+    consecutive_evals: int = Field(default=1, alias="consecutiveEvals", ge=1, le=20)
+    created_at: datetime = Field(alias="createdAt")
+    updated_at: datetime = Field(alias="updatedAt")
+
+
+class CepRuleCreateIn(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    metric: CepMetric
+    operator: CepOperator = CepOperator.GTE
+    threshold: float
+    severity: AlertSeverity = AlertSeverity.WARNING
+    enabled: bool = True
+    consecutive_evals: int = Field(default=1, alias="consecutiveEvals", ge=1, le=20)
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class CepRulePatchIn(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    metric: CepMetric | None = None
+    operator: CepOperator | None = None
+    threshold: float | None = None
+    severity: AlertSeverity | None = None
+    enabled: bool | None = None
+    consecutive_evals: int | None = Field(
+        default=None,
+        alias="consecutiveEvals",
+        ge=1,
+        le=20,
+    )
+
+    model_config = ConfigDict(populate_by_name=True)
 
 
 class CommandOut(ApiModel):
@@ -156,6 +213,23 @@ class TelemetryBatchIn(ApiModel):
 class CommandCreateIn(BaseModel):
     type: CommandType
     note: str | None = None
+
+
+class AssistantChatIn(BaseModel):
+    message: str = Field(min_length=1, max_length=2000)
+
+
+class AssistantDeviceRef(ApiModel):
+    id: str
+    name: str
+    path: str
+
+
+class AssistantChatOut(ApiModel):
+    reply: str
+    intent: str
+    devices: list[AssistantDeviceRef] = Field(default_factory=list)
+    provider: str = "data-backed"
 
 
 T = TypeVar("T")

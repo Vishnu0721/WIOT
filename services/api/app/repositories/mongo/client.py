@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 from typing import Any
 
 from pymongo import MongoClient
@@ -15,6 +16,7 @@ from app.config import Settings
 logger = logging.getLogger("wiot.api.mongo")
 
 _client: MongoClient | None = None
+_client_lock = threading.Lock()
 
 _IP_HINT = (
     "MongoDB Atlas blocked this connection (often Network Access / IP allowlist). "
@@ -32,6 +34,11 @@ def explain_mongo_error(exc: BaseException) -> str:
     """Turn driver errors into an actionable message for the portal."""
     text = str(exc)
     lowered = text.lower()
+    if "cannot use mongoclient after close" in lowered:
+        return (
+            "MongoDB client was reset mid-request. Restart the API and try again. "
+            "If this persists, check Atlas Network Access for your current IP."
+        )
     if (
         "tlsv1_alert_internal_error" in lowered
         or "ssl handshake failed" in lowered
@@ -56,30 +63,51 @@ def explain_mongo_error(exc: BaseException) -> str:
     return short
 
 
+def _build_client(uri: str) -> MongoClient:
+    kwargs: dict[str, Any] = {
+        "serverSelectionTimeoutMS": 8000,
+        "connectTimeoutMS": 8000,
+    }
+    try:
+        import certifi
+
+        kwargs["tlsCAFile"] = certifi.where()
+    except ImportError:
+        logger.warning("certifi not installed; using system CA bundle for Mongo TLS")
+    return MongoClient(uri, **kwargs)
+
+
 def get_mongo_client(settings: Settings) -> MongoClient:
+    """Return a process-wide Mongo client. Do not close it on request errors."""
     global _client
     uri = settings.resolved_mongodb_uri
     if not uri:
         raise RuntimeError("MongoDB URI is not configured")
-    if _client is None:
-        kwargs: dict[str, Any] = {
-            "serverSelectionTimeoutMS": 8000,
-            "connectTimeoutMS": 8000,
-        }
-        try:
-            import certifi
 
-            kwargs["tlsCAFile"] = certifi.where()
-        except ImportError:
-            logger.warning("certifi not installed; using system CA bundle for Mongo TLS")
-        _client = MongoClient(uri, **kwargs)
-        logger.info("MongoDB client created")
-    return _client
+    with _client_lock:
+        if _client is None:
+            _client = _build_client(uri)
+            logger.info("MongoDB client created")
+        return _client
 
 
 def get_telemetry_collection(settings: Settings) -> Collection:
     client = get_mongo_client(settings)
     return client[settings.resolved_mongodb_database][settings.resolved_mongodb_collection]
+
+
+def get_alerts_collection(settings: Settings) -> Collection:
+    client = get_mongo_client(settings)
+    return client[settings.resolved_mongodb_database][
+        settings.resolved_mongodb_alerts_collection
+    ]
+
+
+def get_cep_rules_collection(settings: Settings) -> Collection:
+    client = get_mongo_client(settings)
+    return client[settings.resolved_mongodb_database][
+        settings.resolved_mongodb_cep_rules_collection
+    ]
 
 
 def ping_mongo(settings: Settings) -> bool:
@@ -89,14 +117,17 @@ def ping_mongo(settings: Settings) -> bool:
         get_mongo_client(settings).admin.command("ping")
         return True
     except PyMongoError as exc:
+        # Do NOT close the shared client here — /health and /devices can race,
+        # and closing mid-use causes: "Cannot use MongoClient after close".
         logger.warning("MongoDB ping failed: %s", explain_mongo_error(exc))
-        close_mongo_client()
         return False
 
 
 def close_mongo_client() -> None:
+    """Close only on API shutdown (lifespan), never on per-request failures."""
     global _client
-    if _client is not None:
-        _client.close()
-        _client = None
-        logger.info("MongoDB client closed")
+    with _client_lock:
+        if _client is not None:
+            _client.close()
+            _client = None
+            logger.info("MongoDB client closed")

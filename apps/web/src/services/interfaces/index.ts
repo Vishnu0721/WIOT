@@ -1,5 +1,6 @@
 import type {
   Alert,
+  AssistantChatReply,
   AuthSession,
   Device,
   LoginCredentials,
@@ -38,10 +39,19 @@ export interface IUserService {
   listUsers(): Promise<ServiceResponse<User[]>>
 }
 
+/**
+ * Fleet assistant contract.
+ * HTTP talks to data-backed API; swap server provider later without UI changes.
+ */
+export interface IAssistantService {
+  chat(message: string): Promise<ServiceResponse<AssistantChatReply>>
+}
+
 /** Composition root shape — features depend on this, not concrete classes. */
 export interface AppServices {
   auth: IAuthService
   devices: IDeviceService
   alerts: IAlertService
   users: IUserService
+  assistant: IAssistantService
 }

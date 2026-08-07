@@ -10,6 +10,8 @@ export {
 
 export type {
   Alert,
+  AssistantChatReply,
+  AssistantDeviceRef,
   AuthSession,
   Device,
   DeviceVitals,

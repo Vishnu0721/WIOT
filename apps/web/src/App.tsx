@@ -1,6 +1,7 @@
 import { Suspense, lazy, type ReactNode } from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { AuthProvider } from '@/app/providers/AuthProvider'
+import { RealtimeProvider } from '@/app/providers/RealtimeProvider'
 import { ServicesProvider } from '@/app/providers/ServicesProvider'
 import { AppShell } from '@/app/layout/AppShell'
 import { ProtectedRoute } from '@/app/routing/ProtectedRoute'
@@ -28,7 +29,6 @@ const SettingsPage = lazy(async () => {
   const module = await import('@/pages/SettingsPage')
   return { default: module.SettingsPage }
 })
-
 function RouteFallback() {
   return (
     <div className="skeleton-block skeleton-block--page" role="status" aria-live="polite">
@@ -48,6 +48,7 @@ export default function App() {
   return (
     <ServicesProvider>
       <AuthProvider>
+        <RealtimeProvider>
         <BrowserRouter>
           <a className="skip-link" href="#main-content">
             Skip to content
@@ -106,6 +107,7 @@ export default function App() {
             </Routes>
           </ErrorBoundary>
         </BrowserRouter>
+        </RealtimeProvider>
       </AuthProvider>
     </ServicesProvider>
   )

@@ -17,9 +17,9 @@ Centralized device monitoring and remote management platform. Planned domain: [w
 ## Part 2 status
 
 **Phase 1** — FastAPI foundation complete  
-**Phase 2** — MongoDB Atlas device reads (OS agent `wiot.telemetry`) when `MONGODB_URI` / `WIOT_MONGODB_URI` is set  
+**Phase 2** — MongoDB Atlas device reads + Phase P1 threshold alerts (`wiot.alerts`) when URI is set  
 **Phase 3** — Realtime complete (API notify → Socket.IO)  
-**Phase 4** — Portal HTTP wiring (`VITE_USE_API=true`)  
+**Phase 4** — Portal HTTP wiring (`VITE_USE_API=true`) + live Socket.IO (`VITE_REALTIME_URL`)  
 **Stability pass** — see `docs/STABILITY.md`
 
 ### Show Atlas devices in the portal

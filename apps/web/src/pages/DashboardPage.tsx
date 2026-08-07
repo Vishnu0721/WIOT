@@ -16,8 +16,12 @@ export function DashboardPage() {
   const { hasRole } = useAuth()
   const { devices, alerts } = useServices()
 
-  const devicesQuery = useAsyncResource(() => devices.listDevices(), [devices])
-  const alertsQuery = useAsyncResource(() => alerts.listAlerts(), [alerts])
+  const devicesQuery = useAsyncResource(() => devices.listDevices(), [devices], {
+    invalidateOn: ['devices'],
+  })
+  const alertsQuery = useAsyncResource(() => alerts.listAlerts(), [alerts], {
+    invalidateOn: ['alerts'],
+  })
 
   const stats = devicesQuery.data
     ? countByStatus(devicesQuery.data)

@@ -37,6 +37,13 @@ class Settings(BaseSettings):
     mongodb_uri: str = ""
     mongodb_database: str = "wiot"
     mongodb_collection: str = "telemetry"
+    mongodb_alerts_collection: str = "alerts"
+    mongodb_cep_rules_collection: str = "cep_rules"
+    alert_evaluator_enabled: bool = True
+    alert_eval_seconds: int = Field(default=45, ge=15, le=600)
+    alert_cpu_percent: float = Field(default=90.0, ge=1.0, le=100.0)
+    alert_memory_percent: float = Field(default=90.0, ge=1.0, le=100.0)
+    alert_offline_seconds: int = Field(default=300, ge=60, le=86_400)
 
     @field_validator("secret_key", "agent_api_key", "realtime_notify_key")
     @classmethod
@@ -69,6 +76,14 @@ class Settings(BaseSettings):
             or os.getenv("COLLECTION_NAME")
             or "telemetry"
         ).strip()
+
+    @property
+    def resolved_mongodb_alerts_collection(self) -> str:
+        return (self.mongodb_alerts_collection or "alerts").strip()
+
+    @property
+    def resolved_mongodb_cep_rules_collection(self) -> str:
+        return (self.mongodb_cep_rules_collection or "cep_rules").strip()
 
 
 @lru_cache

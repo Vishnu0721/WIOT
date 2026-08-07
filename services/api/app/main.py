@@ -1,17 +1,29 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 
 from app.config import get_settings
 from app.errors import AppError, app_error_handler, error_body, http_error_handler
 from app.realtime.publisher import shutdown_realtime_publisher
 from app.repositories.mongo.client import close_mongo_client, is_mongo_configured
-from app.routers import alerts, auth, commands, devices, health, telemetry, users
+from app.routers import (
+    alerts,
+    auth,
+    cep,
+    commands,
+    devices,
+    health,
+    telemetry,
+    users,
+)
+from app.services.alert_evaluator import run_alert_evaluator_loop
 
 logger = logging.getLogger("wiot.api")
 
@@ -25,9 +37,24 @@ async def lifespan(_app: FastAPI):
     settings = get_settings()
     storage = "mongo+memory" if is_mongo_configured(settings) else "memory"
     logger.info("wIoT API starting (storage=%s)", storage)
+
+    stop_event = asyncio.Event()
+    evaluator_task: asyncio.Task | None = None
+    if is_mongo_configured(settings) and settings.alert_evaluator_enabled:
+        evaluator_task = asyncio.create_task(
+            run_alert_evaluator_loop(stop_event, settings),
+            name="wiot-alert-evaluator",
+        )
+
     try:
         yield
     finally:
+        stop_event.set()
+        if evaluator_task is not None:
+            try:
+                await asyncio.wait_for(evaluator_task, timeout=10)
+            except (TimeoutError, asyncio.CancelledError):
+                evaluator_task.cancel()
         close_mongo_client()
         shutdown_realtime_publisher()
         logger.info("wIoT API shutdown complete")
@@ -39,12 +66,15 @@ def create_app() -> FastAPI:
         title=settings.app_name,
         version="0.1.0",
         description=(
-            "wIoT API — JWT auth, device inventory, telemetry. "
-            "Devices read from MongoDB Atlas when WIOT_MONGODB_URI / MONGODB_URI is set; "
-            "auth/alerts remain in-memory for local demo."
+            "wIoT API — JWT auth, device inventory, telemetry, CEP v1 rules. "
+            "Devices, threshold alerts, and CEP rules use MongoDB Atlas when "
+            "WIOT_MONGODB_URI / MONGODB_URI is set; auth/users remain in-memory "
+            "for local demo."
         ),
         lifespan=lifespan,
     )
+
+    application.add_middleware(GZipMiddleware, minimum_size=1024)
 
     application.add_middleware(
         CORSMiddleware,
@@ -71,6 +101,7 @@ def create_app() -> FastAPI:
     application.include_router(commands.router, prefix="/api/v1")
     application.include_router(telemetry.router, prefix="/api/v1")
     application.include_router(alerts.router, prefix="/api/v1")
+    application.include_router(cep.router, prefix="/api/v1")
     application.include_router(users.router, prefix="/api/v1")
 
     return application

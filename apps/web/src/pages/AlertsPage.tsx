@@ -13,7 +13,9 @@ export function AlertsPage() {
   const { hasRole } = useAuth()
   const isAdmin = hasRole(UserRole.Admin)
   const { alerts } = useServices()
-  const query = useAsyncResource(() => alerts.listAlerts(), [alerts])
+  const query = useAsyncResource(() => alerts.listAlerts(), [alerts], {
+    invalidateOn: ['alerts'],
+  })
   const [filter, setFilter] = useState<AlertFilter>('open')
 
   const filtered = useMemo(() => {

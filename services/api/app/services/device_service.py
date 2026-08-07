@@ -5,7 +5,7 @@ from pymongo.errors import PyMongoError
 from app.config import get_settings
 from app.errors import AppError
 from app.repositories.interfaces import UnitOfWork
-from app.repositories.mongo.client import explain_mongo_error, is_mongo_configured, close_mongo_client
+from app.repositories.mongo.client import explain_mongo_error, is_mongo_configured
 from app.repositories.mongo.reader import MongoTelemetryReader
 from app.schemas import DeviceOut, MetricSampleOut, RunningAppOut
 
@@ -23,8 +23,8 @@ class DeviceService:
         try:
             return runner()
         except PyMongoError as exc:
-            # Drop the cached client so the next request reconnects after Atlas IP is fixed.
-            close_mongo_client()
+            # Leave the shared MongoClient open; closing on errors races with /health
+            # and surfaces "Cannot use MongoClient after close".
             raise AppError(
                 "MONGO_UNAVAILABLE",
                 f"Could not read devices from MongoDB ({action}): {explain_mongo_error(exc)}",
@@ -49,8 +49,23 @@ class DeviceService:
             )
         return device
 
+    def _assert_device_exists(self, device_id: str) -> None:
+        if self._use_mongo():
+            exists = self._mongo_or_raise(
+                "exists",
+                lambda: self._mongo.device_exists(device_id),
+            )
+        else:
+            exists = self._uow.devices.get_device(device_id) is not None
+        if not exists:
+            raise AppError(
+                "DEVICE_NOT_FOUND",
+                f'Device "{device_id}" was not found.',
+                status_code=404,
+            )
+
     def get_metric_history(self, device_id: str, hours: int = 6) -> list[MetricSampleOut]:
-        self.get_device(device_id)
+        self._assert_device_exists(device_id)
         hours = max(1, min(hours, 168))
         since = datetime.now(timezone.utc) - timedelta(hours=hours)
         if self._use_mongo():
@@ -61,7 +76,7 @@ class DeviceService:
         return self._uow.telemetry.list_history(device_id, since=since)
 
     def get_running_apps(self, device_id: str) -> list[RunningAppOut]:
-        self.get_device(device_id)
+        self._assert_device_exists(device_id)
         if self._use_mongo():
             return self._mongo_or_raise(
                 "apps",

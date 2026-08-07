@@ -2,7 +2,7 @@
 
 Node.js + Socket.IO gateway. FastAPI notifies this service after writes; browsers subscribe with the same JWT.
 
-Portal UI wiring is Phase 4 — this service is ready to connect.
+Portal UI wiring is Phase 4 / P2 — browsers connect with JWT via `RealtimeProvider`.
 
 ## Run
 
