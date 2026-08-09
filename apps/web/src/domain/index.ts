@@ -13,6 +13,7 @@ export type {
   AssistantChatReply,
   AssistantDeviceRef,
   AuthSession,
+  DataMeta,
   Device,
   DeviceVitals,
   LoginCredentials,

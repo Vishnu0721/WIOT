@@ -6,7 +6,6 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 
 from app.config import get_settings
@@ -15,6 +14,7 @@ from app.realtime.publisher import shutdown_realtime_publisher
 from app.repositories.mongo.client import close_mongo_client, is_mongo_configured
 from app.routers import (
     alerts,
+    assistant,
     auth,
     cep,
     commands,
@@ -66,15 +66,13 @@ def create_app() -> FastAPI:
         title=settings.app_name,
         version="0.1.0",
         description=(
-            "wIoT API — JWT auth, device inventory, telemetry, CEP v1 rules. "
-            "Devices, threshold alerts, and CEP rules use MongoDB Atlas when "
-            "WIOT_MONGODB_URI / MONGODB_URI is set; auth/users remain in-memory "
-            "for local demo."
+            "wIoT API — JWT auth, device inventory, telemetry, CEP v1 rules, "
+            "and a data-backed fleet assistant. Devices, threshold alerts, and CEP "
+            "rules use MongoDB Atlas when WIOT_MONGODB_URI / MONGODB_URI is set; "
+            "auth/users remain in-memory for local demo."
         ),
         lifespan=lifespan,
     )
-
-    application.add_middleware(GZipMiddleware, minimum_size=1024)
 
     application.add_middleware(
         CORSMiddleware,
@@ -102,6 +100,7 @@ def create_app() -> FastAPI:
     application.include_router(telemetry.router, prefix="/api/v1")
     application.include_router(alerts.router, prefix="/api/v1")
     application.include_router(cep.router, prefix="/api/v1")
+    application.include_router(assistant.router, prefix="/api/v1")
     application.include_router(users.router, prefix="/api/v1")
 
     return application

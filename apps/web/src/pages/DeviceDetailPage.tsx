@@ -3,6 +3,7 @@ import { DevicePlatform } from '@/domain/types'
 import { useServices } from '@/app/providers/useServices'
 import { useAsyncResource } from '@/shared/hooks/useAsyncResource'
 import { AsyncBoundary } from '@/shared/ui/AsyncBoundary'
+import { DataSourceBanner, pickStaleMeta } from '@/shared/ui/DataSourceBanner'
 import { PageHeader } from '@/shared/ui/PageHeader'
 import { StatusBadge } from '@/shared/ui/Badges'
 import { formatPlatform, formatRelativeTime } from '@/shared/lib/format'
@@ -30,6 +31,13 @@ export function DeviceDetailPage() {
     { invalidateOn: ['device'] },
   )
 
+  const staleMeta = pickStaleMeta(deviceQuery.meta, historyQuery.meta)
+  const retryAll = () => {
+    deviceQuery.reload()
+    historyQuery.reload()
+    appsQuery.reload()
+  }
+
   if (!deviceId) {
     return (
       <div className="state-panel state-panel--error" role="alert">
@@ -52,6 +60,8 @@ export function DeviceDetailPage() {
           </Link>
         }
       />
+
+      <DataSourceBanner meta={staleMeta} onRetry={retryAll} />
 
       <AsyncBoundary
         isLoading={deviceQuery.isLoading}

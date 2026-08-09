@@ -4,6 +4,7 @@ import { useAuth } from '@/app/providers/useAuth'
 import { useServices } from '@/app/providers/useServices'
 import { useAsyncResource } from '@/shared/hooks/useAsyncResource'
 import { AsyncBoundary } from '@/shared/ui/AsyncBoundary'
+import { DataSourceBanner, pickStaleMeta } from '@/shared/ui/DataSourceBanner'
 import { PageHeader } from '@/shared/ui/PageHeader'
 import { DeviceList } from '@/features/devices/DeviceList'
 import { AlertList } from '@/features/alerts/AlertList'
@@ -37,7 +38,6 @@ export function DashboardPage() {
   const recentAlerts = (alertsQuery.data ?? [])
     .slice()
     .filter((alert) => {
-      // Viewers only see active items on the dashboard snapshot too.
       if (!hasRole(UserRole.Admin) && alert.acknowledged) return false
       return true
     })
@@ -46,6 +46,12 @@ export function DashboardPage() {
         new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
     )
     .slice(0, 3)
+
+  const staleMeta = pickStaleMeta(devicesQuery.meta, alertsQuery.meta)
+  const retryAll = () => {
+    devicesQuery.reload()
+    alertsQuery.reload()
+  }
 
   return (
     <div>
@@ -62,6 +68,8 @@ export function DashboardPage() {
           </Link>
         }
       />
+
+      <DataSourceBanner meta={staleMeta} onRetry={retryAll} />
 
       <AsyncBoundary
         isLoading={devicesQuery.isLoading}
@@ -87,12 +95,16 @@ export function DashboardPage() {
               <article className="stat-card">
                 <div className="stat-card__label">Avg CPU</div>
                 <div className="stat-card__value">{avgCpu}%</div>
-                <div className="stat-card__hint">Live agents only</div>
+                <div className="stat-card__hint">
+                  {staleMeta ? 'From cached snapshot' : 'Latest reported vitals'}
+                </div>
               </article>
               <article className="stat-card">
                 <div className="stat-card__label">Avg memory</div>
                 <div className="stat-card__value">{avgMem}%</div>
-                <div className="stat-card__hint">Live agents only</div>
+                <div className="stat-card__hint">
+                  {staleMeta ? 'From cached snapshot' : 'Latest reported vitals'}
+                </div>
               </article>
               <article className="stat-card">
                 <div className="stat-card__label">Open alerts</div>
@@ -114,7 +126,7 @@ export function DashboardPage() {
                   <div>
                     <h2 className="panel__title">Devices</h2>
                     <p className="panel__subtitle">
-                      Current vitals snapshot from mock telemetry.
+                      Current vitals snapshot from fleet telemetry.
                     </p>
                   </div>
                 </div>

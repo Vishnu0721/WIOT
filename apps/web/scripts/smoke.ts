@@ -132,7 +132,41 @@ async function main() {
     assert.ok(users.data.some((user) => user.role === UserRole.Viewer))
   }
 
-  console.log('Smoke checks passed (Phase C + T4).')
+  // Phase P4 — data-backed assistant (mock provider)
+  const help = await services.assistant.chat('help')
+  assert.equal(help.ok, true)
+  if (help.ok) {
+    assert.equal(help.data.intent, 'help')
+    assert.ok(help.data.provider.includes('data-backed'))
+  }
+
+  const offlineAsk = await services.assistant.chat('which devices are offline?')
+  assert.equal(offlineAsk.ok, true)
+  if (offlineAsk.ok) {
+    assert.equal(offlineAsk.data.intent, 'offline_devices')
+  }
+
+  const listAsk = await services.assistant.chat('list devices')
+  assert.equal(listAsk.ok, true)
+  if (listAsk.ok) {
+    assert.equal(listAsk.data.intent, 'list_devices')
+    assert.ok(listAsk.data.devices.length >= 4)
+  }
+
+  const statusAsk = await services.assistant.chat('status of edge')
+  assert.equal(statusAsk.ok, true)
+  if (statusAsk.ok) {
+    assert.equal(statusAsk.data.intent, 'device_status')
+    assert.ok(statusAsk.data.devices.length >= 1)
+  }
+
+  const alertsAsk = await services.assistant.chat('show open alerts')
+  assert.equal(alertsAsk.ok, true)
+  if (alertsAsk.ok) {
+    assert.equal(alertsAsk.data.intent, 'open_alerts')
+  }
+
+  console.log('Smoke checks passed (Phase C + T4 + P4 assistant).')
 }
 
 main().catch((error: unknown) => {

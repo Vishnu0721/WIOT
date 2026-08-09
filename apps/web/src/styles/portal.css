@@ -629,7 +629,42 @@
   }
 }
 
-/* Phase P4 — fleet assistant */
+/* Cached / stale fleet data */
+
+.data-source-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid #e2c56b;
+  border-radius: var(--radius-sm);
+  background: #fff8e6;
+  color: var(--color-text);
+}
+
+.data-source-banner__text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+  flex: 1;
+  font-size: 0.88rem;
+  line-height: 1.4;
+}
+
+.data-source-banner__text strong {
+  font-size: 0.92rem;
+}
+
+.data-source-banner__time {
+  color: var(--color-text-muted);
+  font-size: 0.8rem;
+}
+
+/* Phase P4 — fleet assistant (page hidden until restored) */
 
 .assistant-suggestions {
   display: flex;

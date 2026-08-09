@@ -122,7 +122,7 @@ class DataBackedAssistantService(IAssistantService):
             return AssistantChatOut(reply=_HELP, intent="help", devices=[])
 
         status_q = _extract_status_query(text)
-        devices = self._devices.list_devices()
+        devices = self._devices.list_devices().data
 
         if status_q is not None:
             return self._answer_status(devices, status_q)
@@ -131,7 +131,7 @@ class DataBackedAssistantService(IAssistantService):
             return self._answer_offline(devices)
 
         if self._is_alerts(normalized):
-            alerts = self._alerts.list_alerts()
+            alerts = self._alerts.list_alerts().data
             return self._answer_alerts(alerts, devices)
 
         if self._is_unhealthy(normalized):

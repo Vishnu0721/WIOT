@@ -121,9 +121,18 @@ export interface LoginCredentials {
   password: string
 }
 
+/** Provenance for fleet reads (API live/cache or browser fallback). */
+export interface DataMeta {
+  source: 'live' | 'cache' | 'memory' | 'browser-cache'
+  stale: boolean
+  cachedAt?: string | null
+  message?: string | null
+}
+
 export interface ServiceResult<T> {
   ok: true
   data: T
+  meta?: DataMeta
 }
 
 export interface ServiceError {
@@ -136,8 +145,8 @@ export interface ServiceError {
 
 export type ServiceResponse<T> = ServiceResult<T> | ServiceError
 
-export function ok<T>(data: T): ServiceResult<T> {
-  return { ok: true, data }
+export function ok<T>(data: T, meta?: DataMeta): ServiceResult<T> {
+  return meta ? { ok: true, data, meta } : { ok: true, data }
 }
 
 export function fail(code: string, message: string): ServiceError {

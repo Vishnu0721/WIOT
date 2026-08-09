@@ -165,6 +165,29 @@ def main() -> None:
     else:
         raise AssertionError(f"unexpected CEP status {status}: {cep}")
 
+    # Phase P4 — assistant
+    status, help_msg = req(
+        "POST",
+        "/api/v1/assistant/chat",
+        {"message": "help"},
+        headers=auth,
+    )
+    assert status == 200 and help_msg["data"]["intent"] == "help", help_msg
+
+    status, offline = req(
+        "POST",
+        "/api/v1/assistant/chat",
+        {"message": "which devices are offline?"},
+        headers=auth,
+    )
+    if status == 200:
+        assert offline["data"]["intent"] == "offline_devices", offline
+        print("assistant ok")
+    elif status == 503:
+        print("assistant data query skipped (Mongo unavailable):", offline)
+    else:
+        raise AssertionError(f"unexpected assistant status {status}: {offline}")
+
     print("ALL PHASE SMOKE CHECKS PASSED")
 
 if __name__ == "__main__":

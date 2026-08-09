@@ -13,7 +13,7 @@ def list_alerts(
     _: AuthenticatedUser = Depends(get_current_user),
     uow: UnitOfWork = Depends(get_uow),
 ) -> SuccessEnvelope[list[AlertOut]]:
-    return SuccessEnvelope(data=AlertService(uow).list_alerts())
+    return AlertService(uow).list_alerts().envelope()
 
 
 @router.post("/{alert_id}/acknowledge", response_model=SuccessEnvelope[AlertOut])

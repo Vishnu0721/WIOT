@@ -3,6 +3,7 @@ import { DeviceStatus, type DeviceStatus as Status } from '@/domain/types'
 import { useServices } from '@/app/providers/useServices'
 import { useAsyncResource } from '@/shared/hooks/useAsyncResource'
 import { AsyncBoundary } from '@/shared/ui/AsyncBoundary'
+import { DataSourceBanner } from '@/shared/ui/DataSourceBanner'
 import { PageHeader } from '@/shared/ui/PageHeader'
 import { DeviceList } from '@/features/devices/DeviceList'
 
@@ -42,6 +43,8 @@ export function DevicesPage() {
           </button>
         }
       />
+
+      <DataSourceBanner meta={query.meta} onRetry={query.reload} />
 
       <div className="filters" role="tablist" aria-label="Device status filter">
         {filters.map((item) => (

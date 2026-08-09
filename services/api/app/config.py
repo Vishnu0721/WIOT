@@ -39,6 +39,8 @@ class Settings(BaseSettings):
     mongodb_collection: str = "telemetry"
     mongodb_alerts_collection: str = "alerts"
     mongodb_cep_rules_collection: str = "cep_rules"
+    local_cache_enabled: bool = True
+    local_cache_dir: str = ""
     alert_evaluator_enabled: bool = True
     alert_eval_seconds: int = Field(default=45, ge=15, le=600)
     alert_cpu_percent: float = Field(default=90.0, ge=1.0, le=100.0)

@@ -100,14 +100,56 @@ def main() -> None:
     assert forbidden.status_code == 403, forbidden.text
     print("viewer forbidden on cep ok")
 
-    # Assistant is parked until the agent side is complete — must not be routed.
-    parked = client.post(
+    # P4 — assistant (data-backed)
+    help_resp = client.post(
         "/api/v1/assistant/chat",
         headers=auth,
         json={"message": "help"},
     )
-    assert parked.status_code == 404, parked.text
-    print("assistant not exposed ok")
+    assert help_resp.status_code == 200, help_resp.text
+    assert help_resp.json()["data"]["intent"] == "help"
+    assert help_resp.json()["data"]["provider"] == "data-backed"
+
+    offline = client.post(
+        "/api/v1/assistant/chat",
+        headers=auth,
+        json={"message": "which devices are offline?"},
+    )
+    assert offline.status_code == 200, offline.text
+    assert offline.json()["data"]["intent"] == "offline_devices"
+
+    listed = client.post(
+        "/api/v1/assistant/chat",
+        headers=auth,
+        json={"message": "list devices"},
+    )
+    assert listed.status_code == 200, listed.text
+    assert listed.json()["data"]["intent"] == "list_devices"
+    assert len(listed.json()["data"]["devices"]) >= 4
+
+    status = client.post(
+        "/api/v1/assistant/chat",
+        headers=auth,
+        json={"message": "status of edge"},
+    )
+    assert status.status_code == 200, status.text
+    assert status.json()["data"]["intent"] == "device_status"
+
+    alerts_q = client.post(
+        "/api/v1/assistant/chat",
+        headers=auth,
+        json={"message": "show open alerts"},
+    )
+    assert alerts_q.status_code == 200, alerts_q.text
+    assert alerts_q.json()["data"]["intent"] == "open_alerts"
+    print("assistant intents ok")
+
+    no_auth = client.post(
+        "/api/v1/assistant/chat",
+        json={"message": "help"},
+    )
+    assert no_auth.status_code == 401
+    print("assistant auth required ok")
 
     users = client.get("/api/v1/users", headers=auth)
     assert users.status_code == 200 and len(users.json()["data"]) == 2

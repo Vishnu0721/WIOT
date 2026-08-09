@@ -21,6 +21,7 @@ const navItems = [
   { to: '/', label: 'Dashboard', end: true },
   { to: '/devices', label: 'Devices', end: false },
   { to: '/alerts', label: 'Alerts', end: false },
+  // Assistant UI hidden until product is ready (API + page files kept for later).
   { to: '/settings', label: 'Settings', end: false },
 ] as const
 

@@ -1,4 +1,4 @@
-import { fail, ok, type ServiceResponse } from '@/domain/types'
+import { fail, ok, type DataMeta, type ServiceResponse } from '@/domain/types'
 
 const DEFAULT_BASE = 'http://127.0.0.1:8000'
 
@@ -17,10 +17,22 @@ interface ApiErrorBody {
   error?: { code?: string; message?: string }
 }
 
-type ApiPayload<T> = { ok: true; data: T } | ApiErrorBody
+type ApiPayload<T> =
+  | { ok: true; data: T; meta?: DataMeta | null }
+  | ApiErrorBody
 
 function isErrorPayload(payload: ApiPayload<unknown> | null): payload is ApiErrorBody {
   return Boolean(payload && payload.ok === false && payload.error)
+}
+
+function normalizeMeta(meta: DataMeta | null | undefined): DataMeta | undefined {
+  if (!meta) return undefined
+  return {
+    source: meta.source,
+    stale: Boolean(meta.stale),
+    cachedAt: meta.cachedAt ?? null,
+    message: meta.message ?? null,
+  }
 }
 
 export class ApiClient {
@@ -66,7 +78,7 @@ export class ApiClient {
         return fail('BAD_RESPONSE', 'API returned an unexpected response.')
       }
 
-      return ok(payload.data)
+      return ok(payload.data, normalizeMeta(payload.meta))
     } catch (error) {
       const message =
         error instanceof Error ? error.message : 'Network request failed'

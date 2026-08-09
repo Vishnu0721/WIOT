@@ -4,6 +4,7 @@ import { useAuth } from '@/app/providers/useAuth'
 import { useServices } from '@/app/providers/useServices'
 import { useAsyncResource } from '@/shared/hooks/useAsyncResource'
 import { AsyncBoundary } from '@/shared/ui/AsyncBoundary'
+import { DataSourceBanner } from '@/shared/ui/DataSourceBanner'
 import { PageHeader } from '@/shared/ui/PageHeader'
 import { AlertList } from '@/features/alerts/AlertList'
 
@@ -50,6 +51,8 @@ export function AlertsPage() {
           </button>
         }
       />
+
+      <DataSourceBanner meta={query.meta} onRetry={query.reload} />
 
       {isAdmin ? (
         <div className="filters" role="tablist" aria-label="Alert filter">

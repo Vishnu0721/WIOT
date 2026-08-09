@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { ServiceResponse } from '@/domain/types'
+import type { DataMeta, ServiceResponse } from '@/domain/types'
 import {
   subscribeResource,
   type ResourceKey,
@@ -8,7 +8,7 @@ import {
 type LoadState<T> =
   | { status: 'idle' }
   | { status: 'loading' }
-  | { status: 'success'; data: T }
+  | { status: 'success'; data: T; meta?: DataMeta }
   | { status: 'error'; message: string }
 
 interface UseAsyncResourceOptions {
@@ -19,6 +19,7 @@ interface UseAsyncResourceOptions {
 interface UseAsyncResourceResult<T> {
   state: LoadState<T>
   data: T | null
+  meta: DataMeta | null
   isLoading: boolean
   error: string | null
   reload: () => void
@@ -62,7 +63,7 @@ export function useAsyncResource<T>(
           return
         }
         hasLoadedOnceRef.current = true
-        setState({ status: 'success', data: result.data })
+        setState({ status: 'success', data: result.data, meta: result.meta })
       } catch (error) {
         if (cancelled) return
         const message =
@@ -99,6 +100,7 @@ export function useAsyncResource<T>(
   return {
     state,
     data: state.status === 'success' ? state.data : null,
+    meta: state.status === 'success' ? (state.meta ?? null) : null,
     isLoading: state.status === 'loading' || state.status === 'idle',
     error: state.status === 'error' ? state.message : null,
     reload,

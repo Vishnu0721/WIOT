@@ -29,6 +29,8 @@ const SettingsPage = lazy(async () => {
   const module = await import('@/pages/SettingsPage')
   return { default: module.SettingsPage }
 })
+// Assistant route intentionally omitted until you ask to restore it.
+
 function RouteFallback() {
   return (
     <div className="skeleton-block skeleton-block--page" role="status" aria-live="polite">

@@ -235,12 +235,22 @@ class AssistantChatOut(ApiModel):
 T = TypeVar("T")
 
 
+class ResponseMeta(ApiModel):
+    """Provenance for read responses (live Atlas vs local disk cache)."""
+
+    source: Literal["live", "cache", "memory"] = "live"
+    stale: bool = False
+    cached_at: datetime | None = Field(default=None, alias="cachedAt")
+    message: str | None = None
+
+
 class SuccessEnvelope(BaseModel, Generic[T]):
     ok: Literal[True] = True
     data: T
+    meta: ResponseMeta | None = None
 
 
-class HealthOut(BaseModel):
+class HealthOut(ApiModel):
     status: str
     service: str
     env: str

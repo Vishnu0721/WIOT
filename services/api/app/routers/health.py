@@ -39,6 +39,7 @@ def _storage_status(settings: Settings) -> dict:
         "collection": settings.resolved_mongodb_collection,
         "alertsCollection": settings.resolved_mongodb_alerts_collection,
         "cepRulesCollection": settings.resolved_mongodb_cep_rules_collection,
+        "localCacheEnabled": settings.local_cache_enabled,
         "alertEvaluatorEnabled": settings.alert_evaluator_enabled,
         "alertEvalSeconds": settings.alert_eval_seconds,
     }
