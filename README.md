@@ -1,112 +1,121 @@
 # wIoT OS-Level Agent
 
-A lightweight desktop utility (PySide6) that collects system telemetry and
-uploads it to MongoDB, and hosts a local webhook so the Unified Web Platform
-can remotely command the device. Not a dashboard — a compact system utility,
-similar in spirit to Docker Desktop's settings page.
+A lightweight PySide6 desktop agent that collects system telemetry and ships
+it to a FastAPI backend, which owns all MongoDB access. The agent also hosts
+a local webhook so the platform can push guarded commands to the device.
+
+## Architecture
+
+```
+┌─────────────────────────┐
+│      wIoT OS Agent      │   agent/
+│      Python/PySide6     │
+│                         │
+│  Metric Collection      │
+│  Device Identity        │
+│  Webhook Listener       │
+│  Guardrails             │
+└────────────┬────────────┘
+             │  HTTP(S) telemetry + Bearer device token
+             ▼
+┌─────────────────────────┐
+│     FastAPI Backend     │   backend/
+│                         │
+│  Telemetry API          │
+│  Device Registry        │
+│  Command API            │
+│  Authentication         │
+└────────────┬────────────┘
+             │  MongoDB driver (motor)
+             ▼
+┌─────────────────────────┐
+│      MongoDB Atlas      │
+└─────────────────────────┘
+```
+
+**The agent never connects to MongoDB.** It has no database driver in its
+dependency closure and no connection string in its source or its `.env` —
+both are verified by tests.
 
 ## Folder Structure
 
 ```
 WIOT_os_agent/
-├── main.py          # Entry point — builds QApplication + MainWindow
-├── gui.py            # PySide6 UI only — no business logic
-├── icons.py           # Inline SVG icon assets + DPI-aware rendering helpers
-├── collector.py        # Background asyncio loop: collect metrics, upload to MongoDB
-├── webhook.py           # FastAPI + uvicorn command listener, runs in a background thread
-├── config.py             # config.json (user settings) + .env (secrets) management
-├── guardrails.py           # Allowlist validation for every remote command
-├── metrics.py               # Individual psutil/ping3-based metric collectors
-├── logger.py                 # Thread-safe activity logger with pub/sub for the GUI
+├── agent/
+│   ├── main.py               # entry point
+│   ├── gui.py                # PySide6 light-theme UI (presentation only)
+│   ├── collector.py          # background asyncio loop, HTTP upload
+│   ├── telemetry_client.py   # httpx client for the backend API
+│   ├── device_identity.py    # persistent WIOT-<uuid4> device ID
+│   ├── secure_store.py       # DPAPI-encrypted device token
+│   ├── metrics.py            # psutil / ping3 collectors
+│   ├── metric_catalog.py     # which metrics exist on this platform
+│   ├── webhook.py            # local FastAPI command listener
+│   ├── guardrails.py         # allowlist validation for every command
+│   ├── config.py             # config.json + .env (no DB credentials)
+│   ├── logger.py             # activity log with pub/sub
+│   ├── icons.py              # inline SVG assets
+│   └── .env                  # WIOT_SERVER_URL, DEVICE_TOKEN  (gitignored)
+│
+├── backend/
+│   ├── main.py               # FastAPI app + /api/health
+│   ├── database.py           # the ONLY MongoDB connection
+│   ├── models.py             # pydantic request/response models
+│   ├── auth.py               # Bearer device-token validation
+│   ├── routes/               # devices.py, telemetry.py, commands.py
+│   ├── services/             # telemetry_service.py
+│   └── .env                  # MONGODB_URI, DEVICE_TOKENS  (gitignored)
+│
 ├── requirements.txt
-├── .env.example
-├── config.json        # auto-created on first run (gitignored)
-└── agent.log           # rotating log file (gitignored)
+└── .gitignore
 ```
 
-## Architecture
+## Platform Support
 
-```
-                       ┌─────────────┐
-                       │   gui.py    │  Qt GUI thread
-                       │ (MainWindow)│
-                       └──────┬──────┘
-                 starts/stops │ configures
-              ┌────────────────┼────────────────┐
-              ▼                                 ▼
-     ┌──────────────────┐             ┌──────────────────┐
-     │   collector.py    │             │    webhook.py     │
-     │ background thread │             │ background thread │
-     │  + asyncio loop   │             │ + asyncio/uvicorn │
-     └─────────┬─────────┘             └─────────┬─────────┘
-               │ uses                             │ uses
-               ▼                                  ▼
-        ┌─────────────┐                   ┌───────────────┐
-        │ metrics.py   │                   │ guardrails.py  │
-        │ (psutil,     │                   │ (allow/deny    │
-        │  ping3)      │                   │  policy)        │
-        └──────┬───────┘                   └────────┬────────┘
-               │ inserts                             │ approves → executes
-               ▼                                      ▼
-         MongoDB Atlas                        subprocess / psutil
-                                              (restart, shutdown,
-                                          shell, start/stop process)
+The agent runs on **Windows** and **Linux (Ubuntu)**; the backend runs
+anywhere Python does. `agent/metric_catalog.py` is the single source of truth
+for which metrics exist on the host, so config defaults, collection, and the
+UI can never disagree.
 
-        Both threads publish events to logger.py, which the GUI
-        subscribes to and renders in the Activity Log (thread-safe
-        via Qt signals in gui.SignalBridge).
-```
+| | Windows | Ubuntu / Linux |
+|---|---|---|
+| CPU, Memory, Threads, Applications, Network latency | yes | yes |
+| **Remote Desktop Connections** | yes | **not offered** — no tile, not collected, absent from the payload |
+| Device ID | `%LOCALAPPDATA%\wIoT\device_id` | `~/.local/share/wIoT/device_id` |
+| Device token at rest | DPAPI-encrypted | `0600` file (`is_encrypted()` reports False) |
+| Platform shown | `Windows 11 Pro` | `Ubuntu 24.04.1 LTS` |
+| `execute_shell` → `systeminfo` | `systeminfo` | `uname -a` |
+| `execute_shell` → `tasklist` | `tasklist` | `ps -eo pid,comm,%cpu,%mem` |
+| `execute_shell` → `ipconfig` | `ipconfig` | `ip addr` |
+| `execute_shell` → `disk_usage` | `wmic logicaldisk …` | `df -h` |
+| Protected processes | `lsass`, `csrss`, `winlogon`, … | `systemd`, `init`, `sshd`, `dbus`, … |
 
-Each background service (collector, webhook) owns its own thread and its
-own asyncio event loop — this keeps the Qt event loop on the main thread
-completely unblocked. `gui.py` never calls into psutil, pymongo, subprocess,
-or FastAPI directly; it only calls `collector.start()/stop()/configure()`
-and `webhook.start()/stop()`.
+The symbolic command names are identical on both platforms, so the Unified
+Web Platform can issue one command to a mixed fleet and each agent maps it to
+the right native tool. A `config.json` copied from Windows will not enable
+Remote Desktop Connections on Linux — unsupported keys are dropped on load.
 
-## UI Wireframe
+### Running on Ubuntu
 
-Two columns inside a custom frameless window: agent controls on the left,
-webhook + live log on the right.
-
-```
-┌───────────────────────────────────────────────────────────────────────┐
-│ 🛡 wIoT Agent                                                 ─  □  ✕ │
-├─────────────────────────────────────┬─────────────────────────────────┤
-│ Agent Status                        │ Webhook Listener                │
-│                                     │ Webhook URL                     │
-│ ● Running        Device Name    ┌──┐│ [ http://localhost:5000       ] │
-│                  MYPC-01        │🛡 ││ Example: http://localhost:5000  │
-│ [▶ Start Agent] [■ Stop Agent]  └──┘│                                 │
-│                  Last Upload        │ Status                          │
-│                  12:45:18 PM        │ ● Listening                     │
-├─────────────────────────────────────┤                                 │
-│ Metrics to Track                    │ Listening URL                   │
-│ ┌───────────────┐ ┌───────────────┐ │ http://localhost:5000/command ⧉ │
-│ │▣ CPU Util  ●━ │ │▣ Running A ●━ │ │                                 │
-│ ├───────────────┤ ├───────────────┤ │ Last Command                    │
-│ │▣ Memory    ●━ │ │▣ Network   ●━ │ │ restart            12:44:08 PM  │
-│ ├───────────────┤ ├───────────────┤ ├─────────────────────────────────┤
-│ │▣ Threads   ●━ │ │▣ Remote D  ●━ │ │ Activity Log           [🗑 Clear]│
-│ └───────────────┘ └───────────────┘ │ ● 12:45:18 PM  Telemetry Upl... │
-├─────────────────────────────────────┤ ● 12:44:08 PM  Command Recei... │
-│ Collection Interval            ┌──┐ │ ● 12:44:08 PM  Command Execu... │
-│ Collect every [ 5 ] seconds    │🕐│ │ ● 12:43:50 PM  Webhook Started  │
-│ Changes are applied immediately└──┘ │ ● 12:43:45 PM  Application st.. │
-├─────────────────────────────────────┴─────────────────────────────────┤
-│ ⚙ Settings                              v1.0.0  |  ● Connected to Srv │
-└───────────────────────────────────────────────────────────────────────┘
+```bash
+sudo apt install python3-venv
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+python3 agent/main.py
 ```
 
-Dark navy theme, 10–14px rounded corners, blue accent (#3b82f6) with green
-for healthy state, no sidebar and no charts. The window sizes itself to the
-available desktop on launch, so it stays usable on small or DPI-scaled
-displays; drag the title bar to move, and the grip in the bottom-right
-corner to resize.
+PySide6 needs a few system libraries on a minimal/server install:
 
-The status-bar indicator reflects real upload state — it reads
-"Not connected" until the first telemetry upload actually succeeds, then
-"Connected to Server", and "Upload failed" if an upload errors.
-"Settings" opens the folder holding `config.json` and `agent.log`.
+```bash
+sudo apt install libglib2.0-0t64 libgl1 libegl1 libxkbcommon0 libdbus-1-3 libfontconfig1
+```
+
+Notes for Linux:
+- Network Response Time uses ICMP, which needs privileges on Linux. Without
+  them the metric reports `null` and logs a warning rather than failing the
+  upload.
+- `restart` / `shutdown` require root; without it the command is rejected with
+  a permission error instead of silently failing.
 
 ## Setup
 
@@ -114,80 +123,178 @@ The status-bar indicator reflects real upload state — it reads
 pip install -r requirements.txt
 ```
 
-`.env` (already present in this project, see `.env.example` for the full
-list of keys) must define `MONGODB_URI`. Everything else has a sane default.
+Copy each `.env.example` to `.env` and fill it in:
+
+- `backend/.env` — `MONGODB_URI`, `DATABASE_NAME`, `DEVICE_TOKENS`
+- `agent/.env` — `WIOT_SERVER_URL`, `DEVICE_TOKEN`
+
+Generate a device token with:
 
 ```bash
-python main.py
+python -c "import secrets; print(secrets.token_urlsafe(32))"
 ```
 
-## Configuration
+## Run Backend
 
-- **`config.json`** (auto-created, local to the machine): enabled metrics,
-  collection interval, webhook URL. Reloaded automatically on startup and
-  rewritten every time you change a setting in the GUI.
-- **`.env`** (secrets / deployment values, never committed): `MONGODB_URI`,
-  `DATABASE_NAME`, `COLLECTION_NAME`, `WEBHOOK_AUTH_TOKEN`, `PING_TARGET_HOST`.
+```bash
+python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
+```
 
-## Remote Commands
+## Run Agent
 
-`POST` a JSON body to `http://<host>:<port>/command`:
+```bash
+python agent/main.py
+```
+
+## API
+
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| GET | `/api/health` | none | liveness + database reachability |
+| POST | `/api/devices/register` | Bearer | idempotent device registration |
+| GET | `/api/devices` | Bearer | list the device registry |
+| POST | `/api/telemetry` | Bearer | ingest one telemetry document |
+| GET | `/api/telemetry/{device_id}` | Bearer | recent telemetry for a device |
+| POST | `/api/commands/{device_id}` | Bearer | forward a command to that device |
+
+Telemetry payload — only enabled metrics are present:
 
 ```json
-{ "command": "restart" }
+{
+  "device_id": "WIOT-8f4c2a91-7d31-4b52-a9e8-91d3c5f72abc",
+  "timestamp": "2026-08-07T12:00:00+00:00",
+  "cpu_percent": 17.5,
+  "memory": { "total": 16000000000, "used": 8000000000,
+              "available": 8000000000, "percent": 50 },
+  "total_threads": 3500,
+  "running_applications_count": 120,
+  "running_applications": [],
+  "network_latency_ms": 28.4,
+  "rdp_sessions": "Unavailable"
+}
 ```
 
-```json
-{ "command": "execute_shell", "target": "ipconfig", "args": [] }
-```
+## Device Identity
 
-```json
-{ "command": "start_process", "executable": "notepad.exe", "args": [] }
-```
+Each installation generates `WIOT-<uuid4>` once, on first run, and stores it
+at `%LOCALAPPDATA%\wIoT\device_id` (`~/.local/share/wIoT/device_id`
+elsewhere). Restarts reuse it; a different installation gets a different ID.
+Hostname and IP are reported as metadata only — never as identity.
 
-```json
-{ "command": "stop_process", "name": "notepad.exe" }
-```
+## Guardrails
 
-If `WEBHOOK_AUTH_TOKEN` is set in `.env`, requests must include header
-`X-Auth-Token: <token>`.
-
-### Guardrails
-
-`guardrails.py` is the single choke point every command passes through
-before touching the OS:
+Every command passes `guardrails.validate()` before touching the OS:
 
 - **Allowed commands**: `restart`, `shutdown`, `execute_shell`,
-  `start_process`, `stop_process` — anything else is rejected outright.
-- **Allowed arguments**: `execute_shell` only runs symbolic targets listed
-  in `ALLOWED_SHELL_COMMANDS` (e.g. `ipconfig`, `systeminfo`) mapped to a
-  fixed argv — a caller can never supply an arbitrary executable. Execution
-  always uses argv lists (`shell=False`), so shell metacharacters in an
-  argument can't chain a second command.
-- **Dangerous command filtering**: every argument is additionally scanned
-  for shell metacharacters, `..` traversal, and known-destructive
-  substrings (`rm -rf`, `format c:`, fork bombs, etc.) as defense in depth.
-- **Protected processes**: `stop_process` refuses to terminate a denylist
-  of OS-critical process names, even if asked to by pid.
-- Rejected commands are logged as `Command Rejected` with the reason, both
-  to `agent.log` and the Activity Log panel.
+  `start_process`, `stop_process`, `ota_update` — anything else is rejected.
+- **Allowed arguments**: `execute_shell` only runs symbolic targets mapped to
+  a fixed argv. Execution always uses argv lists (`shell=False`), so shell
+  metacharacters cannot chain a second command.
+- **Dangerous filtering**: arguments are scanned for shell metacharacters,
+  `..` traversal, and destructive patterns as defense in depth.
+- **Protected processes**: `stop_process` refuses OS-critical process names.
+- **Device targeting**: a payload whose `device_id` isn't this device's is
+  refused with HTTP 409, so a command for Device A cannot run on Device B.
+- **OTA**: requires HTTPS, a SHA-256 digest, and a host in
+  `ALLOWED_OTA_HOSTS` (empty by default, so all OTA is rejected until an
+  operator opts a host in).
 
-Edit the `ALLOWED_*` sets at the top of `guardrails.py` to match what your
-fleet actually needs — nothing is allowed by default except a couple of
-harmless example entries (`notepad.exe`, `calc.exe`, `ipconfig`) so the
-end-to-end path is testable out of the box.
+Edit the `ALLOWED_*` sets at the top of `agent/guardrails.py` for your fleet.
 
-## Security notes
+## Packaging
 
-- The webhook has no authentication unless you set `WEBHOOK_AUTH_TOKEN` in
-  `.env`. That's fine for `localhost` testing; set it before pointing the
-  URL at `0.0.0.0` or a LAN address, since `restart`/`shutdown`/shell/process
-  commands are reachable by anyone who can hit the port.
-- **`mongo.py`** in this folder hardcodes a live MongoDB Atlas username and
-  password in plaintext, and — unlike `.env` — it is **not** covered by
-  `.gitignore`. It's a leftover one-off test script (its `from app import
-  metrics` import doesn't actually work, since `app.py` never defines a
-  module-level `metrics`). Recommend deleting it and rotating that DB
-  password, since it's already been pasted in plaintext outside of `.env`.
-  `app.py` is superseded by the new `collector.py`/`metrics.py`; both are
-  left untouched in case you still need them for reference.
+```bash
+pyinstaller --noconfirm --windowed --name "wIoT Agent" agent/main.py
+```
+
+The agent bundles no database driver, so no MongoDB credential can end up in
+the `.exe`. The built agent needs only `WIOT_SERVER_URL` and `DEVICE_TOKEN`.
+
+## Security Notes
+
+- MongoDB credentials exist only in `backend/.env`, which is gitignored.
+  The agent has no DB driver and no connection string.
+- The device token is stored encrypted with Windows DPAPI
+  (`%LOCALAPPDATA%\wIoT\device_token.bin`), not in plain text.
+- The agent's local webhook is unauthenticated unless `WEBHOOK_AUTH_TOKEN`
+  is set in `agent/.env`. Set it before binding to anything but localhost —
+  restart/shutdown/shell commands are reachable by anyone who can hit the port.
+
+## Known Issues
+
+### Choosing a database target (and never allowlisting IPs again)
+
+`backend/.env` holds two `MONGODB_URI` lines; exactly one is uncommented.
+The backend logs which one it used at startup, with credentials stripped:
+
+```
+[INFO] Connected to MongoDB: mongodb://localhost:27017/wiot
+```
+
+**Local (default, no IP management).** A Docker container holds the data:
+
+```bash
+docker run -d --name wiot-mongo --restart unless-stopped -p 27017:27017 -v wiot-mongo-data:/data/db mongo:7
+```
+
+`--restart unless-stopped` brings it back automatically after a reboot, and
+the named volume keeps data even if the container is recreated. Nothing to
+allowlist, and it works offline. Point **MongoDB Compass** at
+`mongodb://localhost:27017` to browse the `wiot` database.
+
+**Atlas.** Reachable only from IPs on its Network Access list, which is why a
+changing home IP breaks it. To stop re-allowlisting, add `0.0.0.0/0` in
+Atlas → Network Access. That exposes the cluster to any source IP, leaving
+the database user's password as the only protection — **rotate the password
+first**, since the current one has been exposed. Compass uses the same
+`mongodb+srv://…` string.
+
+### Atlas refuses the TLS handshake — fix in the Atlas console
+
+The backend cannot reach Atlas from this network. Evidence gathered:
+
+| Check | Result |
+|---|---|
+| DNS (system, 8.8.8.8, 1.1.1.1, **and** DNS-over-HTTPS) | all agree — no interception |
+| Resolved IP ownership | `AS8011 MongoDB, Inc.`, Mumbai — genuinely Atlas |
+| TCP to `:27017` | connects |
+| TLS via Python/OpenSSL | `TLSV1_ALERT_INTERNAL_ERROR`, no certificate presented |
+| TLS via `openssl s_client` (independent stack) | **fails identically**, alert 80 |
+| TLS to unrelated hosts (`google.com:443`) | works (TLS 1.3) |
+
+Two independent TLS stacks fail the same way and the server sends an alert
+*before* presenting a certificate. That rules out any client, Python,
+OpenSSL, or application-code cause — the server is rejecting the connection.
+For a live cluster, that means the source IP is not on the Atlas
+**Network Access** IP Access List.
+
+**To fix:** Atlas → Network Access → IP Access List → Add IP Address, and
+add this machine's public IP (`223.185.45.10` at time of writing; it changes
+on most home connections — "Add Current IP Address" is safer).
+
+For offline development, `backend/.env` carries a commented local fallback:
+
+```
+MONGODB_URI=mongodb://localhost:27017/
+```
+
+Nothing is lost while Atlas is unreachable — the agent spools telemetry (see
+below) and the backend reports `"database": "unavailable"` on `/api/health`
+rather than pretending to be healthy.
+
+### Other
+
+- **OTA update is validated and staged, not auto-installed.** Downloading a
+  remote binary and executing it on webhook command is a remote-code-execution
+  path, so the handler verifies host/HTTPS/digest and records the request for
+  an operator-driven installer instead of running it.
+
+## Offline Resilience
+
+If the backend (or its database) is unavailable, the agent keeps collecting
+and spools undelivered samples in memory, replaying them oldest-first once
+the backend returns — an outage costs no telemetry. The spool is bounded at
+`MAX_SPOOLED` (500) samples and drains `FLUSH_PER_TICK` (20) per interval, so
+a long outage drops the oldest samples rather than growing until the agent
+runs out of memory, and catching up never stalls live collection. Both
+buffering and draining are reported in the Activity Log.

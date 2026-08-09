@@ -1,0 +1,252 @@
+"""Background telemetry collection loop.
+
+Runs in its own thread with its own asyncio event loop so the Qt GUI thread
+is never blocked. The collection interval, enabled-metrics set, and server
+credentials can all be changed at any time via configure(); a running loop
+picks the change up within one second.
+
+Uploads go to the backend over HTTP via TelemetryClient. The agent holds no
+database driver and no MongoDB connection string.
+"""
+
+import asyncio
+import threading
+from collections import deque
+from datetime import datetime, timezone
+
+import metrics
+from device_identity import get_device_id
+from logger import get_logger
+from telemetry_client import TelemetryClient
+
+logger = get_logger()
+
+# Samples collected while the backend is unreachable are spooled in memory
+# and replayed once it returns, so an outage costs no telemetry. The spool is
+# bounded: an agent that cannot reach its backend for hours must not grow
+# until it exhausts memory, so the oldest samples are dropped first.
+MAX_SPOOLED = 500
+FLUSH_PER_TICK = 20
+
+
+class TelemetryCollector:
+    def __init__(self, server_url: str, device_token: str, on_upload=None, on_registered=None,
+                 on_sample=None):
+        self._thread: threading.Thread | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._stop_event: asyncio.Event | None = None
+        self._lock = threading.Lock()
+
+        self._interval = 5
+        self._enabled_metrics: dict = {}
+        self._webhook_url = ""
+        self._registered = False
+        self._spool: deque[dict] = deque()
+
+        # Upload counters, read by the dashboard. Plain int reads/writes are
+        # atomic under CPython, so the GUI can poll these without a lock.
+        self.uploads_ok = 0
+        self.uploads_failed = 0
+
+        self.client = TelemetryClient(server_url, device_token)
+        self.on_upload = on_upload          # callback(when: datetime, ok: bool, message: str)
+        self.on_registered = on_registered  # callback(ok: bool, message: str)
+        self.on_sample = on_sample          # callback(payload: dict) - every collection
+
+    @property
+    def queue_size(self) -> int:
+        """Samples waiting to be delivered because the backend was down."""
+        return len(self._spool)
+
+    @property
+    def success_rate(self) -> int:
+        total = self.uploads_ok + self.uploads_failed
+        return 100 if total == 0 else round(self.uploads_ok * 100 / total)
+
+    @property
+    def is_running(self) -> bool:
+        return bool(self._thread and self._thread.is_alive())
+
+    def configure(
+        self,
+        interval: int | None = None,
+        enabled_metrics: dict | None = None,
+        server_url: str | None = None,
+        device_token: str | None = None,
+        webhook_url: str | None = None,
+    ) -> None:
+        with self._lock:
+            if interval is not None:
+                self._interval = max(1, int(interval))
+            if enabled_metrics is not None:
+                self._enabled_metrics = dict(enabled_metrics)
+            if webhook_url is not None:
+                self._webhook_url = webhook_url
+            if server_url is not None or device_token is not None:
+                self.client.update(
+                    server_url if server_url is not None else self.client.server_url,
+                    device_token if device_token is not None else self.client.device_token,
+                )
+                # New endpoint or credentials: re-register on the next tick.
+                self._registered = False
+
+    def start(self, interval: int, enabled_metrics: dict, webhook_url: str = "") -> None:
+        if self.is_running:
+            return
+        self.configure(interval=interval, enabled_metrics=enabled_metrics, webhook_url=webhook_url)
+        self._thread = threading.Thread(target=self._run, name="wiot-collector", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        """Idempotent: safe to call when never started, already stopped, or
+        when the loop has already finished on its own."""
+        loop, stop_event = self._loop, self._stop_event
+        if loop is not None and stop_event is not None and not loop.is_closed():
+            try:
+                loop.call_soon_threadsafe(stop_event.set)
+            except RuntimeError:
+                # The loop closed between the check and the call.
+                pass
+        if self._thread:
+            self._thread.join(timeout=10)
+        self._thread = None
+
+    # -- internals: everything below runs on the collector thread --
+
+    def _run(self) -> None:
+        self._loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(self._loop)
+        self._stop_event = asyncio.Event()
+        try:
+            self._loop.run_until_complete(self._collect_forever())
+        finally:
+            self._loop.close()
+
+    async def _collect_forever(self) -> None:
+        with self._lock:
+            interval = self._interval
+        logger.log("INFO", "Agent started", f"Collecting every {interval}s")
+
+        while not self._stop_event.is_set():
+            with self._lock:
+                interval = self._interval
+                enabled = dict(self._enabled_metrics)
+                webhook_url = self._webhook_url
+                registered = self._registered
+
+            if not registered:
+                await self._register(webhook_url)
+
+            await self._tick(enabled)
+            await self._interruptible_sleep()
+
+        logger.log("INFO", "Agent stopped", "Telemetry collection stopped")
+
+    async def _register(self, webhook_url: str) -> None:
+        result = await self.client.register(webhook_url)
+        if result.ok:
+            with self._lock:
+                self._registered = True
+            logger.log("INFO", "Device registered", get_device_id())
+        else:
+            logger.log("WARNING", "Device registration failed", result.message)
+        if self.on_registered:
+            self.on_registered(result.ok, result.message)
+
+    async def _tick(self, enabled: dict) -> None:
+        try:
+            payload = await metrics.collect_metrics(enabled)
+        except Exception as e:
+            # A collector bug must not kill the loop; report and retry later.
+            logger.log("ERROR", "Metric collection failed", str(e))
+            return
+
+        payload["device_id"] = get_device_id()
+        payload["timestamp"] = datetime.now(timezone.utc).isoformat()
+
+        # Report the sample before attempting upload, so the dashboard shows
+        # live readings even while the backend is unreachable.
+        if self.on_sample:
+            self.on_sample(dict(payload))
+
+        result = await self.client.send_telemetry(payload)
+        when = datetime.now()
+
+        if result.ok:
+            self.uploads_ok += 1
+            logger.log("INFO", "Telemetry uploaded successfully")
+            await self._flush_spool()
+        else:
+            self.uploads_failed += 1
+            with self._lock:
+                self._registered = False
+            reason = (
+                f"Authentication rejected: {result.message}"
+                if result.is_auth_failure
+                else result.message
+            )
+            self._spool_payload(payload)
+            logger.log("ERROR", "Telemetry upload failed", reason)
+
+        if self.on_upload:
+            self.on_upload(when, result.ok, result.message)
+
+    def _spool_payload(self, payload: dict) -> None:
+        """Hold an undelivered sample for replay once the backend returns."""
+        dropped = 0
+        while len(self._spool) >= MAX_SPOOLED:
+            self._spool.popleft()
+            dropped += 1
+        self._spool.append(payload)
+
+        if dropped:
+            logger.log(
+                "WARNING",
+                "Telemetry buffer full",
+                f"Discarded {dropped} oldest sample(s); {len(self._spool)} buffered",
+            )
+        else:
+            logger.log("INFO", "Telemetry buffered for retry", f"{len(self._spool)} pending")
+
+    async def _flush_spool(self) -> None:
+        """Replay spooled samples oldest-first, a bounded batch per tick so
+        catching up never stalls live collection."""
+        sent = 0
+        while self._spool and sent < FLUSH_PER_TICK and not self._stop_event.is_set():
+            payload = self._spool[0]
+            result = await self.client.send_telemetry(payload)
+            if not result.ok:
+                # Backend went away again; keep the rest for the next tick.
+                logger.log("WARNING", "Buffered telemetry retry paused", result.message)
+                return
+            self._spool.popleft()
+            sent += 1
+
+        if sent:
+            logger.log(
+                "INFO",
+                f"Delivered {sent} buffered sample(s)",
+                f"{len(self._spool)} still pending" if self._spool else "buffer empty",
+            )
+
+    async def _interruptible_sleep(self) -> None:
+        """Wait out the collection interval, re-reading it every second.
+
+        Re-reading matters: if the interval is lowered while we are already
+        sleeping (3600s down to 5s, say), a snapshot taken at call time would
+        make the user wait out the old value. Checking each second means a
+        change applies within ~1s in either direction.
+        """
+        waited = 0.0
+        while not self._stop_event.is_set():
+            with self._lock:
+                target = self._interval
+            if waited >= target:
+                return
+            step = min(1.0, target - waited)
+            try:
+                await asyncio.wait_for(self._stop_event.wait(), timeout=step)
+                return  # stop requested
+            except asyncio.TimeoutError:
+                pass
+            waited += step

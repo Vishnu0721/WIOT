@@ -1,0 +1,25 @@
+# Secrets — never commit any .env, at any depth.
+.env
+*/.env
+**/.env
+
+.env.example
+*/.env.example
+**/.env.example
+
+venv/
+__pycache__/
+*.pyc
+
+# Local runtime state
+config.json
+**/config.json
+agent.log
+agent.log.*
+**/agent.log
+**/agent.log.*
+
+# PyInstaller
+build/
+dist/
+*.spec

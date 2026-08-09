@@ -8,38 +8,90 @@ rejected, rather than trying to blocklist everything dangerous.
 Edit the ALLOWED_* sets below to match what your fleet actually needs.
 """
 
+import platform
 import re
 from dataclasses import dataclass, field
+from urllib.parse import urlparse
 
 import psutil
 
-ALLOWED_COMMANDS = {"restart", "shutdown", "execute_shell", "start_process", "stop_process"}
+ALLOWED_COMMANDS = {
+    "restart",
+    "shutdown",
+    "execute_shell",
+    "start_process",
+    "stop_process",
+    "ota_update",
+}
+
+# Hosts permitted to serve OTA update packages. Empty by default, which
+# rejects every OTA request until an operator explicitly opts a host in —
+# an unrestricted OTA source is a remote-code-execution path.
+ALLOWED_OTA_HOSTS: set[str] = set()
+
+_SHA256_RE = re.compile(r"^[a-fA-F0-9]{64}$")
+_VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
+
+# Display names for logs and the GUI.
+COMMAND_LABELS = {
+    "restart": "Restart Device",
+    "shutdown": "Shutdown Device",
+    "execute_shell": "Execute Shell Command",
+    "start_process": "Start Process",
+    "stop_process": "Stop Process",
+    "ota_update": "OTA Update",
+}
+
+
+def command_label(command: str) -> str:
+    return COMMAND_LABELS.get(str(command).strip().lower(), str(command))
+
+IS_WINDOWS = platform.system() == "Windows"
 
 # Symbolic shell command name -> real argv + the argument tokens (if any)
 # a caller may supply. Execution always uses argv lists (no shell=True),
 # so shell metacharacters in an argument can never trigger a second command.
-ALLOWED_SHELL_COMMANDS = {
+# The symbolic names are deliberately identical across platforms, so the
+# Unified Web Platform can issue one command to a mixed fleet.
+_WINDOWS_SHELL_COMMANDS = {
     "ipconfig": {"argv": ["ipconfig"], "allowed_args": set()},
     "systeminfo": {"argv": ["systeminfo"], "allowed_args": set()},
     "tasklist": {"argv": ["tasklist"], "allowed_args": set()},
     "disk_usage": {"argv": ["wmic", "logicaldisk", "get", "size,freespace,caption"], "allowed_args": set()},
 }
 
+_POSIX_SHELL_COMMANDS = {
+    "ipconfig": {"argv": ["ip", "addr"], "allowed_args": set()},
+    "systeminfo": {"argv": ["uname", "-a"], "allowed_args": set()},
+    "tasklist": {"argv": ["ps", "-eo", "pid,comm,%cpu,%mem"], "allowed_args": set()},
+    "disk_usage": {"argv": ["df", "-h"], "allowed_args": set()},
+}
+
+ALLOWED_SHELL_COMMANDS = _WINDOWS_SHELL_COMMANDS if IS_WINDOWS else _POSIX_SHELL_COMMANDS
+
 # Executables (matched on basename, case-insensitive) that "start_process" is
 # permitted to launch. Add fully-vetted apps here for your environment.
-ALLOWED_PROCESS_EXECUTABLES = {
-    "notepad.exe",
-    "calc.exe",
-}
+ALLOWED_PROCESS_EXECUTABLES = (
+    {"notepad.exe", "calc.exe"} if IS_WINDOWS else {"gedit", "xterm", "gnome-calculator"}
+)
 
 # Processes "stop_process" must never be allowed to terminate, even if a
 # caller supplies a matching pid/name, because doing so could crash the OS.
-PROTECTED_PROCESS_NAMES = {
+_WINDOWS_PROTECTED = {
     "system", "system idle process", "registry",
     "csrss.exe", "wininit.exe", "winlogon.exe", "smss.exe",
     "services.exe", "lsass.exe", "explorer.exe", "svchost.exe",
     "python.exe", "pythonw.exe",
 }
+
+_POSIX_PROTECTED = {
+    "systemd", "init", "kthreadd", "kernel", "dbus-daemon", "dbus",
+    "systemd-journald", "systemd-logind", "systemd-udevd", "udevd",
+    "sshd", "getty", "login", "polkitd", "cron", "crond", "rsyslogd",
+    "python", "python3",
+}
+
+PROTECTED_PROCESS_NAMES = _WINDOWS_PROTECTED if IS_WINDOWS else _POSIX_PROTECTED
 
 # Defense-in-depth: even allowlisted arguments are scanned for shell
 # metacharacters, path traversal, and known-destructive substrings.
@@ -138,12 +190,41 @@ def _validate_stop_process(payload: dict) -> GuardrailResult:
     return GuardrailResult(False, "Must supply 'pid' or 'name'")
 
 
+def _validate_ota_update(payload: dict) -> GuardrailResult:
+    version = payload.get("version")
+    if not isinstance(version, str) or not _VERSION_RE.match(version):
+        return GuardrailResult(False, "OTA 'version' must look like 1.2.3")
+
+    url = payload.get("url")
+    if not isinstance(url, str) or not url:
+        return GuardrailResult(False, "Missing OTA 'url'")
+
+    parsed = urlparse(url)
+    if parsed.scheme != "https":
+        return GuardrailResult(False, "OTA packages must be served over HTTPS")
+    if not parsed.hostname:
+        return GuardrailResult(False, "OTA 'url' has no host")
+    if parsed.hostname.lower() not in ALLOWED_OTA_HOSTS:
+        return GuardrailResult(
+            False, f"OTA host '{parsed.hostname}' is not in the allowed update-source list"
+        )
+
+    checksum = payload.get("sha256")
+    if not isinstance(checksum, str) or not _SHA256_RE.match(checksum):
+        return GuardrailResult(False, "OTA 'sha256' must be a 64-character hex digest")
+
+    return GuardrailResult(
+        True, normalized={"command": "ota_update", "version": version, "url": url, "sha256": checksum}
+    )
+
+
 _VALIDATORS = {
     "restart": lambda payload: _validate_restart_or_shutdown("restart", payload),
     "shutdown": lambda payload: _validate_restart_or_shutdown("shutdown", payload),
     "execute_shell": _validate_execute_shell,
     "start_process": _validate_start_process,
     "stop_process": _validate_stop_process,
+    "ota_update": _validate_ota_update,
 }
 
 

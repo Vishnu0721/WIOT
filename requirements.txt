@@ -1,7 +1,15 @@
+# --- OS Agent (agent/) ---
 PySide6>=6.7
-fastapi>=0.111
-uvicorn[standard]>=0.30
 psutil>=5.9
-python-dotenv>=1.0
-pymongo>=4.7
 ping3>=4.0
+httpx>=0.27
+python-dotenv>=1.0
+fastapi>=0.111          # agent hosts a local webhook listener
+uvicorn[standard]>=0.30
+
+# --- Backend (backend/) ---
+# The agent intentionally has NO MongoDB driver; motor/pymongo are used
+# only by the backend tier.
+motor>=3.4
+pymongo>=4.7
+pydantic>=2.7

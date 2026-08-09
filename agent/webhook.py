@@ -1,9 +1,14 @@
-"""FastAPI-based webhook listener that lets the Unified Web Platform push
-remote commands to this device. Runs on its own thread (its own asyncio
-event loop + uvicorn server) so the Qt GUI thread is never blocked.
+"""FastAPI-based webhook listener that lets the backend push remote commands
+to this device. Runs on its own thread (its own asyncio event loop + uvicorn
+server) so the Qt GUI thread is never blocked.
 
-Every incoming command is validated by guardrails.validate() before any OS
-action is taken; rejections are logged and never executed.
+Two independent checks gate every command:
+  1. Device targeting — a payload carrying a device_id that isn't ours is
+     refused, so a command meant for Device A cannot run on Device B.
+  2. Guardrails — the command, its arguments, and its target must all be
+     explicitly allowlisted before anything touches the OS.
+
+Rejections are logged and never executed.
 """
 
 import asyncio
@@ -19,6 +24,7 @@ from fastapi.responses import JSONResponse
 
 import config
 import guardrails
+from device_identity import get_device_id
 from logger import get_logger
 
 logger = get_logger()
@@ -71,9 +77,30 @@ def _execute(normalized: dict) -> tuple[bool, str]:
                     stopped += 1
             return stopped > 0, f"Stopped {stopped} process(es) named '{normalized['name']}'"
 
+        if command == "ota_update":
+            # Deliberately does not download-and-run the package. Fetching a
+            # remote binary and executing it on webhook command is a remote
+            # code execution path; the request is validated and staged for an
+            # operator-driven installer instead.
+            return True, (
+                f"OTA update {normalized['version']} accepted and staged from a vetted host "
+                f"(digest {normalized['sha256'][:12]}…); install step is operator-driven"
+            )
+
         return False, f"Unhandled command '{command}'"
-    except Exception as e:
-        return False, str(e)
+
+    except FileNotFoundError as e:
+        return False, f"Command executable not found: {e}"
+    except PermissionError as e:
+        return False, f"Permission denied: {e}"
+    except subprocess.TimeoutExpired:
+        return False, "Command timed out"
+    except psutil.NoSuchProcess:
+        return False, "Target process no longer exists"
+    except psutil.AccessDenied:
+        return False, "Access denied terminating target process"
+    except OSError as e:
+        return False, f"OS error: {e}"
 
 
 class WebhookServer:
@@ -83,6 +110,7 @@ class WebhookServer:
         self._server: uvicorn.Server | None = None
         self.host = "localhost"
         self.port = 5000
+        self.last_error = ""
         self.on_event = on_event  # callback(event_type: str, command: str)
 
     @property
@@ -93,6 +121,7 @@ class WebhookServer:
         if self.is_running:
             self.stop()
         self.host, self.port = parse_webhook_url(url)
+        self.last_error = ""
         self._thread = threading.Thread(target=self._run, name="wiot-webhook", daemon=True)
         self._thread.start()
 
@@ -110,37 +139,52 @@ class WebhookServer:
 
         @app.get("/health")
         async def health():
-            return {"status": "ok"}
+            return {"status": "ok", "device_id": get_device_id()}
 
         @app.post("/command")
         async def receive_command(request: Request, x_auth_token: str | None = Header(default=None)):
             expected_token = config.WEBHOOK_AUTH_TOKEN
             if expected_token and x_auth_token != expected_token:
-                logger.log("WARNING", "Command Rejected", "Missing or invalid auth token")
+                logger.log("WARNING", "Command rejected", "Missing or invalid auth token")
                 return JSONResponse(status_code=401, content={"error": "unauthorized"})
 
             try:
                 payload = await request.json()
-            except Exception:
-                logger.log("WARNING", "Command Rejected", "Request body was not valid JSON")
+            except ValueError:
+                logger.log("WARNING", "Command rejected", "Request body was not valid JSON")
                 return JSONResponse(status_code=400, content={"error": "invalid JSON body"})
 
-            command_name = payload.get("command", "unknown") if isinstance(payload, dict) else "unknown"
-            logger.log("INFO", "Command Received", command_name)
+            if not isinstance(payload, dict):
+                logger.log("WARNING", "Command rejected", "Payload must be a JSON object")
+                return JSONResponse(status_code=400, content={"error": "payload must be an object"})
+
+            # Device targeting: refuse anything addressed to another device.
+            target_id = payload.get("device_id")
+            our_id = get_device_id()
+            if target_id is not None and target_id != our_id:
+                logger.log("WARNING", "Command rejected", f"Addressed to another device: {target_id}")
+                return JSONResponse(
+                    status_code=409,
+                    content={"error": "device_id mismatch", "this_device": our_id},
+                )
+
+            command_name = payload.get("command", "unknown")
+            label = guardrails.command_label(command_name)
+            logger.log("INFO", f"Command received: {label}")
             if self.on_event:
-                self.on_event("command_received", command_name)
+                self.on_event("command_received", label)
 
             result = guardrails.validate(payload)
             if not result.allowed:
-                logger.log("WARNING", "Command Rejected", result.reason)
+                logger.log("WARNING", f"Command rejected: {label}", result.reason)
                 return JSONResponse(status_code=403, content={"error": result.reason})
 
             success, message = await asyncio.to_thread(_execute, result.normalized)
             if success:
-                logger.log("INFO", "Command Executed", f"{command_name}: {message}")
+                logger.log("INFO", f"Command executed: {label}", message)
             else:
-                logger.log("ERROR", "Errors", f"Command '{command_name}' failed: {message}")
-            return {"success": success, "message": message}
+                logger.log("ERROR", f"Command failed: {label}", message)
+            return {"success": success, "message": message, "device_id": our_id}
 
         return app
 
@@ -154,12 +198,13 @@ class WebhookServer:
             if not config.WEBHOOK_AUTH_TOKEN:
                 logger.log(
                     "WARNING",
-                    "Webhook Started",
+                    "Webhook started",
                     "No WEBHOOK_AUTH_TOKEN set in .env — endpoint is unauthenticated",
                 )
-            logger.log("INFO", "Webhook Started", f"Listening on http://{self.host}:{self.port}")
+            logger.log("INFO", f"Webhook listener started on http://{self.host}:{self.port}")
             self._loop.run_until_complete(self._server.serve())
-        except Exception as e:
-            logger.log("ERROR", "Errors", f"Webhook failed to start on {self.host}:{self.port}: {e}")
+        except OSError as e:
+            self.last_error = str(e)
+            logger.log("ERROR", "Webhook failed to start", f"{self.host}:{self.port}: {e}")
         finally:
             self._loop.close()

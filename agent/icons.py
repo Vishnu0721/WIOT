@@ -56,6 +56,33 @@ ICONS = {
         ' 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0'
         ' 0-1.51 1z"/>'
     ),
+    # --- navigation ---
+    "home": _stroke('<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9.5 21v-6h5v6"/>'),
+    "chart": _stroke('<path d="M3 3v18h18"/><path d="M7 15l4-5 3 3 5-7"/>'),
+    "terminal": _stroke('<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/>'),
+    "file": _stroke(
+        '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/>'
+        '<path d="M14 3v5h5M9 13h6M9 17h6"/>'
+    ),
+    "info": _stroke('<circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.5h.01"/>'),
+    # --- status strip ---
+    "server": _stroke(
+        '<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/>'
+        '<path d="M7 7.5h.01M7 16.5h.01"/>'
+    ),
+    "link": _stroke(
+        '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.5 1.5"/>'
+        '<path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.5-1.5"/>'
+    ),
+    "cloud": _stroke(
+        '<path d="M18 17h.5a3.5 3.5 0 0 0 0-7h-.6A6 6 0 1 0 7 15.9"/><path d="M12 13v8M9 16l3-3 3 3"/>'
+    ),
+    "power": _stroke('<path d="M12 3v9"/><path d="M6.5 6.5a8 8 0 1 0 11 0"/>'),
+    "chevron": _stroke('<path d="M6 9l6 6 6-6"/>'),
+    "save": _stroke(
+        '<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/>'
+        '<path d="M17 21v-8H7v8M7 3v5h8"/>'
+    ),
     "minimize": _stroke('<path d="M5 12h14"/>'),
     "maximize": _stroke('<rect x="5" y="5" width="14" height="14" rx="2"/>'),
     "close": _stroke('<path d="M6 6l12 12M18 6L6 18"/>'),

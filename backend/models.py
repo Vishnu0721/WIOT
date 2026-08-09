@@ -1,0 +1,66 @@
+"""Pydantic request/response models.
+
+Telemetry accepts only the known metric fields, all optional — a metric the
+operator switched off is simply absent from the payload, and the stored
+document must reflect that rather than carrying a null placeholder.
+"""
+
+import re
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+DEVICE_ID_RE = re.compile(r"^WIOT-[0-9a-fA-F-]{36}$")
+
+
+def _validate_device_id(value: str) -> str:
+    if not DEVICE_ID_RE.match(value):
+        raise ValueError("device_id must look like WIOT-<uuid4>")
+    return value
+
+
+class DeviceRegistration(BaseModel):
+    device_id: str
+    hostname: str = ""
+    platform: str = ""
+    agent_version: str = ""
+    webhook_url: str = ""
+
+    _check_id = field_validator("device_id")(_validate_device_id)
+
+
+class MemoryUsage(BaseModel):
+    total: int | None = None
+    used: int | None = None
+    available: int | None = None
+    percent: float | None = None
+
+
+class TelemetryIn(BaseModel):
+    # Reject unknown fields so a typo'd metric name fails loudly rather than
+    # silently landing in the database as junk.
+    model_config = ConfigDict(extra="forbid")
+
+    device_id: str
+    timestamp: str | None = None
+
+    cpu_percent: float | None = None
+    memory: MemoryUsage | None = None
+    total_threads: int | None = None
+    running_applications_count: int | None = None
+    running_applications: list[str] | None = None
+    network_latency_ms: float | None = None
+    rdp_sessions: Any | None = None
+
+    _check_id = field_validator("device_id")(_validate_device_id)
+
+
+class CommandIn(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    command: str = Field(min_length=1)
+
+
+class StatusResponse(BaseModel):
+    status: Literal["ok", "success", "error"]
+    message: str = ""
