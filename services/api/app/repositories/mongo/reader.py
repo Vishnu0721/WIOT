@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 from pymongo.errors import PyMongoError
@@ -11,6 +11,8 @@ from pymongo.errors import PyMongoError
 from app.config import Settings, get_settings
 from app.repositories.mongo.client import get_telemetry_collection, is_mongo_configured
 from app.repositories.mongo.mapper import (
+    as_utc,
+    derive_status,
     map_doc_to_metric_samples,
     map_doc_to_running_apps,
     map_telemetry_doc_to_device,
@@ -19,9 +21,105 @@ from app.schemas import DeviceOut, MetricSampleOut, RunningAppOut
 
 logger = logging.getLogger("wiot.api.mongo.devices")
 
+# Prefer device_name, then device_id, then hostname (P2 dual-schema).
+_DEVICE_KEY_EXPR: dict[str, Any] = {
+    "$let": {
+        "vars": {
+            "n": {
+                "$trim": {
+                    "input": {
+                        "$convert": {
+                            "input": "$device_name",
+                            "to": "string",
+                            "onNull": "",
+                            "onError": "",
+                        }
+                    }
+                }
+            },
+            "i": {
+                "$trim": {
+                    "input": {
+                        "$convert": {
+                            "input": "$device_id",
+                            "to": "string",
+                            "onNull": "",
+                            "onError": "",
+                        }
+                    }
+                }
+            },
+            "h": {
+                "$trim": {
+                    "input": {
+                        "$convert": {
+                            "input": "$hostname",
+                            "to": "string",
+                            "onNull": "",
+                            "onError": "",
+                        }
+                    }
+                }
+            },
+        },
+        "in": {
+            "$cond": [
+                {"$gt": [{"$strLenCP": "$$n"}, 0]},
+                "$$n",
+                {
+                    "$cond": [
+                        {"$gt": [{"$strLenCP": "$$i"}, 0]},
+                        "$$i",
+                        "$$h",
+                    ]
+                },
+            ]
+        },
+    }
+}
+
+# Atlas may store timestamp as BSON Date or ISO string (OS-agent).
+_SORT_TS_EXPR: dict[str, Any] = {
+    "$switch": {
+        "branches": [
+            {
+                "case": {"$eq": [{"$type": "$timestamp"}, "date"]},
+                "then": "$timestamp",
+            },
+            {
+                "case": {"$eq": [{"$type": "$timestamp"}, "string"]},
+                "then": {
+                    "$dateFromString": {
+                        "dateString": "$timestamp",
+                        "onError": None,
+                        "onNull": None,
+                    }
+                },
+            },
+        ],
+        "default": None,
+    }
+}
+
+
+def _identity_filter(device_id: str) -> dict[str, Any]:
+    return {
+        "$or": [
+            {"device_name": device_id},
+            {"device_id": device_id},
+            {"hostname": device_id},
+        ]
+    }
+
+
+def _ensure_utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
 
 class MongoTelemetryReader:
-    """Latest-per-device_name inventory + history from agent uploads."""
+    """Latest-per-device inventory + history from agent uploads."""
 
     def __init__(self, settings: Settings | None = None) -> None:
         self._settings = settings or get_settings()
@@ -33,11 +131,22 @@ class MongoTelemetryReader:
     def list_devices(self) -> list[DeviceOut]:
         collection = get_telemetry_collection(self._settings)
         pipeline: list[dict[str, Any]] = [
-            {"$match": {"device_name": {"$type": "string", "$ne": ""}}},
-            {"$sort": {"timestamp": -1}},
-            {"$group": {"_id": "$device_name", "doc": {"$first": "$$ROOT"}}},
+            {
+                "$addFields": {
+                    "_deviceKey": _DEVICE_KEY_EXPR,
+                    "_sortTs": _SORT_TS_EXPR,
+                }
+            },
+            {
+                "$match": {
+                    "_deviceKey": {"$type": "string", "$ne": ""},
+                    "_sortTs": {"$ne": None},
+                }
+            },
+            {"$sort": {"_sortTs": -1}},
+            {"$group": {"_id": "$_deviceKey", "doc": {"$first": "$$ROOT"}}},
             {"$replaceRoot": {"newRoot": "$doc"}},
-            {"$sort": {"device_name": 1}},
+            {"$sort": {"_deviceKey": 1}},
         ]
         try:
             docs = list(collection.aggregate(pipeline))
@@ -50,52 +159,191 @@ class MongoTelemetryReader:
             mapped = map_telemetry_doc_to_device(doc)
             if mapped is not None:
                 devices.append(mapped)
+        devices.sort(key=lambda d: d.name.lower())
         return devices
 
     def get_device(self, device_id: str) -> DeviceOut | None:
         collection = get_telemetry_collection(self._settings)
         try:
-            doc = collection.find_one(
-                {"device_name": device_id},
-                sort=[("timestamp", -1)],
+            docs = list(
+                collection.find(_identity_filter(device_id)).limit(500)
             )
         except PyMongoError as exc:
             logger.exception("Mongo get_device failed: %s", exc)
             raise
-        if doc is None:
+        if not docs:
             return None
-        return map_telemetry_doc_to_device(doc)
+        docs.sort(
+            key=lambda d: as_utc(d.get("timestamp")),
+            reverse=True,
+        )
+        return map_telemetry_doc_to_device(docs[0])
 
     def list_history(self, device_id: str, *, since: datetime) -> list[MetricSampleOut]:
+        """Return metric samples since `since`.
+
+        Timestamps may be BSON Date *or* ISO strings (OS-agent). Filtering in
+        Python after identity match avoids empty results from mixed-type `$gte`.
+        """
         collection = get_telemetry_collection(self._settings)
+        since_utc = _ensure_utc(since)
         try:
-            cursor = collection.find(
-                {
-                    "device_name": device_id,
-                    "timestamp": {"$gte": since},
-                },
-                sort=[("timestamp", 1)],
+            # Per-device volume is small today; cap to keep the path bounded.
+            docs = list(
+                collection.find(_identity_filter(device_id)).limit(5000)
             )
-            docs = list(cursor)
         except PyMongoError as exc:
             logger.exception("Mongo list_history failed: %s", exc)
             raise
 
         samples: list[MetricSampleOut] = []
         for doc in docs:
+            raw_ts = doc.get("timestamp")
+            if raw_ts is None:
+                continue
+            recorded = as_utc(raw_ts)
+            if recorded < since_utc:
+                continue
             samples.extend(map_doc_to_metric_samples(doc, device_id))
+        samples.sort(key=lambda sample: sample.recorded_at)
         return samples
 
     def get_running_apps(self, device_id: str) -> list[RunningAppOut]:
         collection = get_telemetry_collection(self._settings)
         try:
-            doc = collection.find_one(
-                {"device_name": device_id},
-                sort=[("timestamp", -1)],
+            docs = list(
+                collection.find(_identity_filter(device_id)).limit(500)
             )
         except PyMongoError as exc:
             logger.exception("Mongo get_running_apps failed: %s", exc)
             raise
-        if doc is None:
+        if not docs:
             return []
-        return map_doc_to_running_apps(doc)
+        docs.sort(
+            key=lambda d: as_utc(d.get("timestamp")),
+            reverse=True,
+        )
+        return map_doc_to_running_apps(docs[0])
+
+    def fleet_diagnostics(self) -> dict[str, Any]:
+        """Read-only Atlas inventory stats for admin verify."""
+        now = datetime.now(timezone.utc)
+        collection = get_telemetry_collection(self._settings)
+        settings = self._settings
+
+        try:
+            document_count = collection.count_documents({})
+            portal_style_count = collection.count_documents(
+                {"device_name": {"$type": "string", "$ne": ""}}
+            )
+            osagent_style_count = collection.count_documents(
+                {
+                    "device_id": {"$type": "string", "$ne": ""},
+                    "$or": [
+                        {"device_name": {"$exists": False}},
+                        {"device_name": None},
+                        {"device_name": ""},
+                    ],
+                }
+            )
+            grouped = list(
+                collection.aggregate(
+                    [
+                        {
+                            "$addFields": {
+                                "_deviceKey": _DEVICE_KEY_EXPR,
+                                "_sortTs": _SORT_TS_EXPR,
+                            }
+                        },
+                        {
+                            "$match": {
+                                "_deviceKey": {"$type": "string", "$ne": ""},
+                                "_sortTs": {"$ne": None},
+                            }
+                        },
+                        {
+                            "$group": {
+                                "_id": "$_deviceKey",
+                                "lastSeen": {"$max": "$_sortTs"},
+                                "docCount": {"$sum": 1},
+                            }
+                        },
+                        {"$sort": {"_id": 1}},
+                    ]
+                )
+            )
+            no_identity = max(
+                0,
+                document_count
+                - sum(int(row.get("docCount") or 0) for row in grouped),
+            )
+        except PyMongoError as exc:
+            logger.exception("Mongo fleet_diagnostics failed: %s", exc)
+            raise
+
+        devices: list[dict[str, Any]] = []
+        newest: datetime | None = None
+        for row in grouped:
+            name = str(row.get("_id") or "").strip()
+            if not name:
+                continue
+            last_seen = as_utc(row.get("lastSeen"))
+            age = max(0, int((now - last_seen).total_seconds()))
+            if newest is None or last_seen > newest:
+                newest = last_seen
+            devices.append(
+                {
+                    "deviceName": name,
+                    "docCount": int(row.get("docCount") or 0),
+                    "lastSeenAt": last_seen,
+                    "ageSeconds": age,
+                    "status": derive_status(last_seen).value,
+                }
+            )
+
+        portal_devices = self.list_devices()
+        notes: list[str] = []
+        distinct = len(devices)
+        if document_count > distinct:
+            notes.append(
+                "documentCount > distinct device keys — portal lists unique "
+                "canonical identity (device_name preferred, else device_id)."
+            )
+        if osagent_style_count:
+            notes.append(
+                f"{osagent_style_count} document(s) use OS-agent fields "
+                "(device_id / cpu_percent / memory) without device_name — "
+                "portal now maps these via the P2 dual-schema contract."
+            )
+        if no_identity:
+            notes.append(
+                f"{no_identity} document(s) have no usable device_name/device_id/"
+                "hostname and remain excluded."
+            )
+        if distinct and all(d["status"] == "offline" for d in devices):
+            notes.append(
+                "All distinct devices are offline by age (>15m). "
+                "Dashboard avg cards fall back to last-known vitals. "
+                "Agents may not be uploading."
+            )
+        if newest is not None:
+            newest_age = int((now - newest).total_seconds())
+            if newest_age > 900:
+                notes.append(
+                    f"Newest telemetry is {newest_age}s old — Mongo read can "
+                    "still be 'live' while agents are not writing fresh docs."
+                )
+
+        return {
+            "database": settings.resolved_mongodb_database,
+            "collection": settings.resolved_mongodb_collection,
+            "documentCount": document_count,
+            "distinctDeviceNameCount": distinct,
+            "portalDeviceCount": len(portal_devices),
+            "missingOrInvalidDeviceNameCount": no_identity,
+            "portalStyleDocCount": portal_style_count,
+            "osagentStyleDocCount": osagent_style_count,
+            "newestTelemetryAt": newest,
+            "devices": devices,
+            "notes": notes,
+        }

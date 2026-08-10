@@ -5,13 +5,17 @@ import { useServices } from '@/app/providers/useServices'
 import { useAsyncResource } from '@/shared/hooks/useAsyncResource'
 import { AsyncBoundary } from '@/shared/ui/AsyncBoundary'
 import { DataSourceBanner, pickStaleMeta } from '@/shared/ui/DataSourceBanner'
+import { TelemetryFreshnessBanner } from '@/shared/ui/TelemetryFreshnessBanner'
 import { PageHeader } from '@/shared/ui/PageHeader'
 import { DeviceList } from '@/features/devices/DeviceList'
 import { AlertList } from '@/features/alerts/AlertList'
 import {
-  averageVital,
   countByStatus,
+  fleetVitalAverage,
+  formatRelativeTime,
+  newestTelemetryAt,
 } from '@/shared/lib/format'
+import { dedupeAlertsByDeviceRule } from '@/shared/lib/alertDedupe'
 
 export function DashboardPage() {
   const { hasRole } = useAuth()
@@ -28,26 +32,44 @@ export function DashboardPage() {
     ? countByStatus(devicesQuery.data)
     : { total: 0, online: 0, degraded: 0, offline: 0 }
 
-  const avgCpu = devicesQuery.data
-    ? averageVital(devicesQuery.data, 'cpuPercent')
-    : 0
-  const avgMem = devicesQuery.data
-    ? averageVital(devicesQuery.data, 'memoryPercent')
-    : 0
+  const cpuAvg = devicesQuery.data
+    ? fleetVitalAverage(devicesQuery.data, 'cpuPercent')
+    : { value: 0, mode: 'empty' as const, sampleSize: 0 }
+  const memAvg = devicesQuery.data
+    ? fleetVitalAverage(devicesQuery.data, 'memoryPercent')
+    : { value: 0, mode: 'empty' as const, sampleSize: 0 }
 
-  const recentAlerts = (alertsQuery.data ?? [])
-    .slice()
-    .filter((alert) => {
-      if (!hasRole(UserRole.Admin) && alert.acknowledged) return false
-      return true
-    })
-    .sort(
-      (a, b) =>
-        new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
-    )
-    .slice(0, 3)
+  const recentAlerts = dedupeAlertsByDeviceRule(
+    (alertsQuery.data ?? [])
+      .slice()
+      .filter((alert) => {
+        if (!hasRole(UserRole.Admin) && alert.acknowledged) return false
+        return true
+      })
+      .sort(
+        (a, b) =>
+          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+      ),
+  ).slice(0, 3)
+
+  const openAlertCount = dedupeAlertsByDeviceRule(
+    (alertsQuery.data ?? []).filter((alert) => !alert.acknowledged),
+  ).length
 
   const staleMeta = pickStaleMeta(devicesQuery.meta, alertsQuery.meta)
+  const newestIso = devicesQuery.data
+    ? newestTelemetryAt(devicesQuery.data)
+    : null
+  const asOfHint = newestIso ? ` · as of ${formatRelativeTime(newestIso)}` : ''
+  const avgLabel =
+    cpuAvg.mode === 'last-known' ? 'last known' : 'online'
+  const avgHint = staleMeta
+    ? `From cached snapshot${asOfHint}`
+    : cpuAvg.mode === 'last-known'
+      ? `All offline — last reported vitals${asOfHint}`
+      : cpuAvg.mode === 'live'
+        ? `Online & degraded devices${asOfHint}`
+        : 'No devices yet'
   const retryAll = () => {
     devicesQuery.reload()
     alertsQuery.reload()
@@ -83,6 +105,10 @@ export function DashboardPage() {
       >
         {(deviceList) => (
           <>
+            <TelemetryFreshnessBanner
+              devices={deviceList}
+              meta={devicesQuery.meta}
+            />
             <div className="stat-grid">
               <article className="stat-card">
                 <div className="stat-card__label">Devices</div>
@@ -93,26 +119,19 @@ export function DashboardPage() {
                 </div>
               </article>
               <article className="stat-card">
-                <div className="stat-card__label">Avg CPU</div>
-                <div className="stat-card__value">{avgCpu}%</div>
-                <div className="stat-card__hint">
-                  {staleMeta ? 'From cached snapshot' : 'Latest reported vitals'}
-                </div>
+                <div className="stat-card__label">Avg CPU ({avgLabel})</div>
+                <div className="stat-card__value">{cpuAvg.value}%</div>
+                <div className="stat-card__hint">{avgHint}</div>
               </article>
               <article className="stat-card">
-                <div className="stat-card__label">Avg memory</div>
-                <div className="stat-card__value">{avgMem}%</div>
-                <div className="stat-card__hint">
-                  {staleMeta ? 'From cached snapshot' : 'Latest reported vitals'}
-                </div>
+                <div className="stat-card__label">Avg memory ({avgLabel})</div>
+                <div className="stat-card__value">{memAvg.value}%</div>
+                <div className="stat-card__hint">{avgHint}</div>
               </article>
               <article className="stat-card">
                 <div className="stat-card__label">Open alerts</div>
                 <div className="stat-card__value">
-                  {alertsQuery.isLoading
-                    ? '—'
-                    : (alertsQuery.data ?? []).filter((a) => !a.acknowledged)
-                        .length}
+                  {alertsQuery.isLoading ? '—' : openAlertCount}
                 </div>
                 <div className="stat-card__hint">
                   {alertsQuery.error ? 'Could not refresh' : 'Needs attention'}

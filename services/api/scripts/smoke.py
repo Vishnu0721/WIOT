@@ -52,18 +52,38 @@ def main() -> None:
     assert status == 200 and len(devices["data"]) >= 1, devices
     print("devices ok", len(devices["data"]))
 
-    device_id = devices["data"][0]["id"]
+    # Prefer the freshest device so metrics?hours=… is meaningful on stale fleets.
+    device = max(
+        devices["data"],
+        key=lambda d: d.get("lastSeenAt") or "",
+    )
+    device_id = device["id"]
+    # Cover lastSeen age with a little headroom (API max 168h).
+    try:
+        from datetime import datetime, timezone
+
+        last_seen = datetime.fromisoformat(
+            str(device["lastSeenAt"]).replace("Z", "+00:00")
+        )
+        age_hours = max(
+            1,
+            int((datetime.now(timezone.utc) - last_seen).total_seconds() // 3600) + 2,
+        )
+    except (TypeError, ValueError):
+        age_hours = 48
+    metrics_hours = min(168, max(1, age_hours))
+
     status, detail = req("GET", f"/api/v1/devices/{device_id}", headers=auth)
     assert status == 200, detail
     status, metrics = req(
         "GET",
-        f"/api/v1/devices/{device_id}/metrics?hours=1",
+        f"/api/v1/devices/{device_id}/metrics?hours={metrics_hours}",
         headers=auth,
     )
     assert status == 200 and len(metrics["data"]) > 0, metrics
     status, apps = req("GET", f"/api/v1/devices/{device_id}/apps", headers=auth)
     assert status == 200, apps
-    print("device detail/metrics/apps ok")
+    print("device detail/metrics/apps ok", device_id, f"hours={metrics_hours}")
 
     status, alerts = req("GET", "/api/v1/alerts", headers=auth)
     assert status == 200, alerts

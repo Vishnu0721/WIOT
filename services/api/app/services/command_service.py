@@ -9,9 +9,11 @@ from app.schemas import (
     CommandOut,
     CommandStatus,
     CommandType,
+    DeviceOut,
     DevicePlatform,
     UserOut,
 )
+from app.services.device_service import DeviceService
 
 
 class CommandService:
@@ -25,19 +27,18 @@ class CommandService:
         self._uow = uow
         self._publisher = publisher or get_realtime_publisher()
 
+    def _require_device(self, device_id: str) -> DeviceOut:
+        # Resolve via DeviceService so Atlas inventory devices work, not only
+        # the in-memory demo seed.
+        return DeviceService(self._uow).get_device(device_id).data
+
     def queue(
         self,
         device_id: str,
         payload: CommandCreateIn,
         requested_by: UserOut,
     ) -> CommandOut:
-        device = self._uow.devices.get_device(device_id)
-        if device is None:
-            raise AppError(
-                "DEVICE_NOT_FOUND",
-                f'Device "{device_id}" was not found.',
-                status_code=404,
-            )
+        device = self._require_device(device_id)
 
         if (
             payload.type == CommandType.RDP_RESET
@@ -68,10 +69,5 @@ class CommandService:
         return saved
 
     def list_for_device(self, device_id: str) -> list[CommandOut]:
-        if self._uow.devices.get_device(device_id) is None:
-            raise AppError(
-                "DEVICE_NOT_FOUND",
-                f'Device "{device_id}" was not found.',
-                status_code=404,
-            )
+        self._require_device(device_id)
         return self._uow.commands.list_for_device(device_id)

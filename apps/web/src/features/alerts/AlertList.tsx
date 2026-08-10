@@ -5,6 +5,10 @@ import { UserRole } from '@/domain/types'
 import { useAuth } from '@/app/providers/useAuth'
 import { useServices } from '@/app/providers/useServices'
 import { SeverityBadge } from '@/shared/ui/Badges'
+import {
+  getDeviceLabel,
+  humanizeAlertMessage,
+} from '@/shared/lib/deviceDisplay'
 import { formatRelativeTime } from '@/shared/lib/format'
 
 interface AlertListProps {
@@ -41,42 +45,58 @@ export function AlertList({ alerts, onChanged }: AlertListProps) {
         </div>
       ) : null}
 
-      {alerts.map((alert) => (
-        <article
-          key={alert.id}
-          className={`alert-item${alert.acknowledged ? ' is-acked' : ''}`}
-        >
-          <div className="alert-item__top">
-            <div className="alert-item__title">{alert.title}</div>
-            <SeverityBadge severity={alert.severity} />
-          </div>
-          <p className="alert-item__message">{alert.message}</p>
-          <div className="alert-item__meta">
-            <span>
-              Device:{' '}
-              <Link to={`/devices/${alert.deviceId}`}>{alert.deviceName}</Link>
-            </span>
-            <span>{formatRelativeTime(alert.createdAt)}</span>
-            {isAdmin ? (
-              <span>{alert.acknowledged ? 'Acknowledged' : 'Open'}</span>
-            ) : null}
-          </div>
-          {!alert.acknowledged && isAdmin ? (
-            <div>
-              <button
-                type="button"
-                className="btn btn--secondary btn--sm"
-                disabled={pendingId === alert.id}
-                onClick={() => {
-                  void acknowledge(alert.id)
-                }}
-              >
-                {pendingId === alert.id ? 'Saving…' : 'Acknowledge'}
-              </button>
+      {alerts.map((alert) => {
+        const label = getDeviceLabel({
+          id: alert.deviceId,
+          name: alert.deviceName,
+        })
+        const message = humanizeAlertMessage(alert.message, label)
+
+        return (
+          <article
+            key={alert.id}
+            className={`alert-item${alert.acknowledged ? ' is-acked' : ''}`}
+          >
+            <div className="alert-item__top">
+              <div className="alert-item__title">{alert.title}</div>
+              <SeverityBadge severity={alert.severity} />
             </div>
-          ) : null}
-        </article>
-      ))}
+            <p className="alert-item__message">{message}</p>
+            <div className="alert-item__meta">
+              <span>
+                Device:{' '}
+                <Link to={`/devices/${alert.deviceId}`} title={label.technicalId}>
+                  {label.displayName}
+                </Link>
+                {label.isFallbackName ? (
+                  <span className="device-name-cell__id">
+                    {' '}
+                    ({label.shortId})
+                  </span>
+                ) : null}
+              </span>
+              <span>{formatRelativeTime(alert.createdAt)}</span>
+              {isAdmin ? (
+                <span>{alert.acknowledged ? 'Acknowledged' : 'Open'}</span>
+              ) : null}
+            </div>
+            {!alert.acknowledged && isAdmin ? (
+              <div>
+                <button
+                  type="button"
+                  className="btn btn--secondary btn--sm"
+                  disabled={pendingId === alert.id}
+                  onClick={() => {
+                    void acknowledge(alert.id)
+                  }}
+                >
+                  {pendingId === alert.id ? 'Saving…' : 'Acknowledge'}
+                </button>
+              </div>
+            ) : null}
+          </article>
+        )
+      })}
     </div>
   )
 }

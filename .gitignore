@@ -1,0 +1,14 @@
+# Keep main clean — never commit local junk or other-branch leftovers
+.venv/
+venv/
+.env
+**/.env
+__pycache__/
+*.pyc
+agent.log
+agent.log.*
+config.json
+
+# OS-agent tree lives on osagent branch only — ignore if it reappears locally
+/agent/
+/backend/

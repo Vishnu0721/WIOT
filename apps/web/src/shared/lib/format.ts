@@ -36,3 +36,40 @@ export function averageVital(
   const sum = live.reduce((acc, device) => acc + device.vitals[key], 0)
   return Math.round((sum / live.length) * 10) / 10
 }
+
+export type VitalAverageMode = 'live' | 'last-known' | 'empty'
+
+/** Dashboard P1: live avg when any online/degraded; else last-known across all. */
+export function fleetVitalAverage(
+  devices: Device[],
+  key: 'cpuPercent' | 'memoryPercent' | 'networkLatencyMs',
+): { value: number; mode: VitalAverageMode; sampleSize: number } {
+  if (devices.length === 0) {
+    return { value: 0, mode: 'empty', sampleSize: 0 }
+  }
+
+  const live = devices.filter((d) => d.status !== DeviceStatus.Offline)
+  const sample = live.length > 0 ? live : devices
+  const mode: VitalAverageMode = live.length > 0 ? 'live' : 'last-known'
+  const sum = sample.reduce((acc, device) => acc + device.vitals[key], 0)
+
+  return {
+    value: Math.round((sum / sample.length) * 10) / 10,
+    mode,
+    sampleSize: sample.length,
+  }
+}
+
+/** Newest lastSeenAt across the fleet, or null if empty/invalid. */
+export function newestTelemetryAt(devices: Device[]): string | null {
+  let newestMs = 0
+  let newestIso: string | null = null
+  for (const device of devices) {
+    const t = new Date(device.lastSeenAt).getTime()
+    if (Number.isFinite(t) && t > newestMs) {
+      newestMs = t
+      newestIso = device.lastSeenAt
+    }
+  }
+  return newestIso
+}

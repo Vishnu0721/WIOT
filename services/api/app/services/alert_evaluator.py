@@ -53,15 +53,31 @@ def _metric_value(device: DeviceOut, metric: CepMetric, now: datetime) -> float:
     return 0.0
 
 
+def _device_display_name(device: DeviceOut) -> str:
+    """Prefer a human hostname over WIOT-/UUID technical ids."""
+    for candidate in (device.hostname, device.name):
+        text = (candidate or "").strip()
+        if not text:
+            continue
+        upper = text.upper()
+        if upper.startswith("WIOT-"):
+            continue
+        if len(text) == 36 and text.count("-") == 4:
+            continue
+        return text
+    return "Unnamed device"
+
+
 def _format_message(device: DeviceOut, rule: CepRuleOut, value: float) -> str:
+    label = _device_display_name(device)
     if rule.metric == CepMetric.OFFLINE_SECONDS:
         return (
-            f"{device.name} appears offline "
+            f"{label} appears offline "
             f"(last seen age {value:.0f}s; rule {rule.operator.value} {rule.threshold:.0f}s)."
         )
     unit = "%"
     return (
-        f"{device.name} {rule.metric.value} is {value:.1f}{unit} "
+        f"{label} {rule.metric.value} is {value:.1f}{unit} "
         f"(rule {rule.operator.value} {rule.threshold:g}{unit})."
     )
 
@@ -151,12 +167,31 @@ class AlertEvaluator:
             logger.warning("Alert dedupe lookup failed: %s", exc)
             return False
         if existing is not None:
+            # Refresh copy on the open alert instead of creating another card.
+            display_name = _device_display_name(device)
+            needs_update = (
+                existing.message != message
+                or existing.device_name != display_name
+                or existing.rule_id != rule.id
+            )
+            if needs_update:
+                refreshed = existing.model_copy(
+                    update={
+                        "message": message,
+                        "device_name": display_name,
+                        "rule_id": rule.id,
+                    }
+                )
+                try:
+                    self._alerts.save_alert(refreshed)
+                except PyMongoError as exc:
+                    logger.warning("Alert refresh failed: %s", exc)
             return False
 
         alert = AlertOut(
             id=f"alert-{uuid.uuid4().hex[:12]}",
             deviceId=device.id,
-            deviceName=device.name,
+            deviceName=_device_display_name(device),
             severity=rule.severity,
             title=rule.name,
             message=message,

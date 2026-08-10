@@ -6,9 +6,18 @@ import assert from 'node:assert/strict'
 import {
   averageVital,
   countByStatus,
+  fleetVitalAverage,
   formatPlatform,
   formatRelativeTime,
+  newestTelemetryAt,
 } from '../src/shared/lib/format.ts'
+import {
+  getDeviceLabel,
+  humanizeAlertMessage,
+  isTechnicalDeviceId,
+  shortenTechnicalId,
+} from '../src/shared/lib/deviceDisplay.ts'
+import { dedupeAlertsByDeviceRule } from '../src/shared/lib/alertDedupe.ts'
 import {
   isOverlayNavMode,
   NAV_CLOSE_DELAY_MS,
@@ -17,6 +26,7 @@ import {
 } from '../src/shared/lib/navMode.ts'
 import { createMockServices } from '../src/services/createServices.ts'
 import {
+  AlertSeverity,
   DevicePlatform,
   DeviceStatus,
   UserRole,
@@ -64,8 +74,72 @@ async function main() {
   assert.equal(counts.online, 1)
   assert.equal(counts.offline, 1)
   assert.equal(averageVital(sampleDevices, 'cpuPercent'), 10)
+  assert.equal(fleetVitalAverage(sampleDevices, 'cpuPercent').mode, 'live')
+  assert.equal(fleetVitalAverage(sampleDevices, 'cpuPercent').value, 10)
+  const offlineOnly = sampleDevices.map((d) => ({
+    ...d,
+    status: DeviceStatus.Offline,
+  }))
+  const lastKnown = fleetVitalAverage(offlineOnly, 'cpuPercent')
+  assert.equal(lastKnown.mode, 'last-known')
+  assert.equal(lastKnown.value, 5)
+  assert.ok(newestTelemetryAt(sampleDevices))
   assert.equal(formatPlatform(DevicePlatform.Windows), 'Windows')
   assert.equal(formatRelativeTime(new Date().toISOString()), 'just now')
+
+  // A/B — readable device labels
+  assert.equal(isTechnicalDeviceId('WIOT-db2c27a4-5a60-441c-8125-f40b76bc4b55'), true)
+  assert.equal(isTechnicalDeviceId('B_Vishnu'), false)
+  assert.equal(
+    shortenTechnicalId('WIOT-db2c27a4-5a60-441c-8125-f40b76bc4b55'),
+    'WIOT-db2c27a4…',
+  )
+  const named = getDeviceLabel({
+    id: 'WIOT-db2c27a4-5a60-441c-8125-f40b76bc4b55',
+    name: 'B_Vishnu',
+  })
+  assert.equal(named.displayName, 'B_Vishnu')
+  assert.equal(named.isFallbackName, false)
+  const unnamed = getDeviceLabel({
+    id: 'WIOT-db2c27a4-5a60-441c-8125-f40b76bc4b55',
+    name: 'WIOT-db2c27a4-5a60-441c-8125-f40b76bc4b55',
+  })
+  assert.equal(unnamed.displayName, 'Unnamed device')
+  assert.equal(unnamed.isFallbackName, true)
+  assert.equal(
+    humanizeAlertMessage(
+      'WIOT-db2c27a4-5a60-441c-8125-f40b76bc4b55 appears offline',
+      unnamed,
+    ),
+    'Unnamed device appears offline',
+  )
+
+  const deduped = dedupeAlertsByDeviceRule([
+    {
+      id: 'a1',
+      deviceId: 'dev-1',
+      deviceName: 'A',
+      severity: AlertSeverity.Warning,
+      title: 'Device offline',
+      message: 'first',
+      createdAt: '2026-08-10T12:00:00.000Z',
+      acknowledged: false,
+      ruleId: 'rule-offline',
+    },
+    {
+      id: 'a2',
+      deviceId: 'dev-1',
+      deviceName: 'A',
+      severity: AlertSeverity.Warning,
+      title: 'Device offline',
+      message: 'second',
+      createdAt: '2026-08-10T11:00:00.000Z',
+      acknowledged: false,
+      ruleId: 'rule-offline',
+    },
+  ])
+  assert.equal(deduped.length, 1)
+  assert.equal(deduped[0]?.id, 'a1')
 
   // Phase T4 — nav mode reliability contracts
   assert.equal(resolveNavMode(false, true), 'drawer')

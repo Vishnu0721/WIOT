@@ -7,6 +7,7 @@ import { AsyncBoundary } from '@/shared/ui/AsyncBoundary'
 import { DataSourceBanner } from '@/shared/ui/DataSourceBanner'
 import { PageHeader } from '@/shared/ui/PageHeader'
 import { AlertList } from '@/features/alerts/AlertList'
+import { dedupeAlertsByDeviceRule } from '@/shared/lib/alertDedupe'
 
 type AlertFilter = 'all' | 'open' | 'acked'
 
@@ -27,13 +28,20 @@ export function AlertsPage() {
           new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
       )
 
+    let next = list
     if (!isAdmin) {
-      return list.filter((alert) => !alert.acknowledged)
+      next = list.filter((alert) => !alert.acknowledged)
+    } else if (filter === 'open') {
+      next = list.filter((alert) => !alert.acknowledged)
+    } else if (filter === 'acked') {
+      next = list.filter((alert) => alert.acknowledged)
     }
 
-    if (filter === 'open') return list.filter((alert) => !alert.acknowledged)
-    if (filter === 'acked') return list.filter((alert) => alert.acknowledged)
-    return list
+    // Open (and viewer) views: one card per device+rule. History tabs keep full list.
+    if (!isAdmin || filter === 'open') {
+      return dedupeAlertsByDeviceRule(next)
+    }
+    return next
   }, [query.data, filter, isAdmin])
 
   return (

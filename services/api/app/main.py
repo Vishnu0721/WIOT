@@ -19,6 +19,7 @@ from app.routers import (
     cep,
     commands,
     devices,
+    diagnostics,
     health,
     telemetry,
     users,
@@ -96,6 +97,7 @@ def create_app() -> FastAPI:
     application.include_router(health.router)
     application.include_router(auth.router, prefix="/api/v1")
     application.include_router(devices.router, prefix="/api/v1")
+    application.include_router(diagnostics.router, prefix="/api/v1")
     application.include_router(commands.router, prefix="/api/v1")
     application.include_router(telemetry.router, prefix="/api/v1")
     application.include_router(alerts.router, prefix="/api/v1")

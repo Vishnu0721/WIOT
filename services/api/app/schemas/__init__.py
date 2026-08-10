@@ -232,6 +232,35 @@ class AssistantChatOut(ApiModel):
     provider: str = "data-backed"
 
 
+class FleetDeviceDiagOut(ApiModel):
+    device_name: str = Field(alias="deviceName")
+    doc_count: int = Field(alias="docCount")
+    last_seen_at: datetime = Field(alias="lastSeenAt")
+    age_seconds: int = Field(alias="ageSeconds")
+    status: DeviceStatus
+
+
+class FleetDiagnosticsOut(ApiModel):
+    """Read-only Mongo inventory stats for admin verification."""
+
+    mongo_configured: bool = Field(alias="mongoConfigured")
+    mongo_reachable: bool = Field(alias="mongoReachable")
+    database: str | None = None
+    collection: str | None = None
+    document_count: int = Field(default=0, alias="documentCount")
+    distinct_device_name_count: int = Field(default=0, alias="distinctDeviceNameCount")
+    portal_device_count: int = Field(default=0, alias="portalDeviceCount")
+    missing_or_invalid_device_name_count: int = Field(
+        default=0, alias="missingOrInvalidDeviceNameCount"
+    )
+    portal_style_doc_count: int = Field(default=0, alias="portalStyleDocCount")
+    osagent_style_doc_count: int = Field(default=0, alias="osagentStyleDocCount")
+    newest_telemetry_at: datetime | None = Field(default=None, alias="newestTelemetryAt")
+    devices: list[FleetDeviceDiagOut] = Field(default_factory=list)
+    notes: list[str] = Field(default_factory=list)
+    error: str | None = None
+
+
 T = TypeVar("T")
 
 

@@ -1,6 +1,6 @@
-import { Link } from 'react-router-dom'
 import type { Device } from '@/domain/types'
 import { StatusBadge } from '@/shared/ui/Badges'
+import { DeviceNameCell } from '@/shared/ui/DeviceNameCell'
 import { formatPlatform, formatRelativeTime } from '@/shared/lib/format'
 
 interface DeviceListProps {
@@ -27,10 +27,11 @@ export function DeviceList({ devices }: DeviceListProps) {
             {devices.map((device) => (
               <tr key={device.id}>
                 <td>
-                  <Link className="table__link" to={`/devices/${device.id}`}>
-                    {device.name}
-                  </Link>
-                  <div className="table__meta">{device.hostname}</div>
+                  <DeviceNameCell
+                    id={device.id}
+                    name={device.name}
+                    hostname={device.hostname}
+                  />
                 </td>
                 <td>{formatPlatform(device.platform)}</td>
                 <td>
@@ -50,12 +51,12 @@ export function DeviceList({ devices }: DeviceListProps) {
         {devices.map((device) => (
           <article key={device.id} className="device-card">
             <div className="device-card__top">
-              <div>
-                <Link className="device-card__name" to={`/devices/${device.id}`}>
-                  {device.name}
-                </Link>
-                <div className="table__meta">{device.hostname}</div>
-              </div>
+              <DeviceNameCell
+                id={device.id}
+                name={device.name}
+                hostname={device.hostname}
+                emphasized
+              />
               <StatusBadge status={device.status} />
             </div>
             <div className="device-card__grid">

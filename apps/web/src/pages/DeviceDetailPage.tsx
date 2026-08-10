@@ -7,6 +7,7 @@ import { DataSourceBanner, pickStaleMeta } from '@/shared/ui/DataSourceBanner'
 import { PageHeader } from '@/shared/ui/PageHeader'
 import { StatusBadge } from '@/shared/ui/Badges'
 import { formatPlatform, formatRelativeTime } from '@/shared/lib/format'
+import { getDeviceLabel } from '@/shared/lib/deviceDisplay'
 import { LazyMetricHistoryChart } from '@/features/devices/LazyMetricHistoryChart'
 import { DeviceCommands } from '@/features/devices/DeviceCommands'
 import { ErrorBoundary } from '@/shared/ui/ErrorBoundary'
@@ -32,6 +33,9 @@ export function DeviceDetailPage() {
   )
 
   const staleMeta = pickStaleMeta(deviceQuery.meta, historyQuery.meta)
+  const deviceLabel = deviceQuery.data
+    ? getDeviceLabel(deviceQuery.data)
+    : null
   const retryAll = () => {
     deviceQuery.reload()
     historyQuery.reload()
@@ -53,7 +57,12 @@ export function DeviceDetailPage() {
   return (
     <div>
       <PageHeader
-        title={deviceQuery.data?.name ?? 'Device detail'}
+        title={deviceLabel?.displayName ?? 'Device detail'}
+        description={
+          deviceLabel
+            ? `ID ${deviceLabel.shortId}`
+            : undefined
+        }
         actions={
           <Link className="btn btn--secondary" to="/devices">
             Back to devices
@@ -70,15 +79,19 @@ export function DeviceDetailPage() {
         onRetry={deviceQuery.reload}
         loadingLabel="Loading device…"
       >
-        {(device) => (
+        {(device) => {
+          const label = getDeviceLabel(device)
+          return (
           <>
             <section className="panel">
               <div className="panel__header">
                 <div>
-                  <h2 className="panel__title">{device.hostname}</h2>
+                  <h2 className="panel__title">{label.displayName}</h2>
                   <p className="panel__subtitle">
                     {formatPlatform(device.platform)} · last seen{' '}
                     {formatRelativeTime(device.lastSeenAt)}
+                    <span className="fleet-freshness__sep">·</span>
+                    <span title={label.technicalId}>ID {label.shortId}</span>
                   </p>
                 </div>
                 <StatusBadge status={device.status} />
@@ -207,7 +220,8 @@ export function DeviceDetailPage() {
 
             <DeviceCommands device={device} />
           </>
-        )}
+          )
+        }}
       </AsyncBoundary>
     </div>
   )

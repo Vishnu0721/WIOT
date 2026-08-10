@@ -1,0 +1,77 @@
+"""Offline asserts for P2 dual-schema Atlas mapper (no Mongo required)."""
+
+from __future__ import annotations
+
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from app.repositories.mongo.mapper import (  # noqa: E402
+    map_telemetry_doc_to_device,
+    resolve_device_key,
+    resolve_human_label,
+)
+
+
+def main() -> int:
+    portal_doc = {
+        "device_name": "B_Vishnu",
+        "timestamp": datetime(2026, 8, 7, 7, 59, 10, tzinfo=timezone.utc),
+        "cpu_utilization": 37.5,
+        "memory_utilization": {"percent": 75.6},
+        "running_threads": 100,
+        "network_response_time": 63.13,
+    }
+    osagent_doc = {
+        "device_id": "WIOT-db2c27a4-5a60-441c-8125-f40b76bc4b55",
+        "timestamp": datetime(2026, 8, 5, 12, 48, 31, tzinfo=timezone.utc),
+        "cpu_percent": 17.0,
+        "memory": {"percent": 82.4, "total": 1, "used": 1, "available": 0},
+        "total_threads": 3500,
+        "network_latency_ms": 28.4,
+        "running_applications_count": 120,
+        "running_applications": [],
+        "rdp_sessions": "Unavailable",
+    }
+    empty = {"timestamp": datetime.now(timezone.utc), "cpu_percent": 1}
+
+    assert resolve_device_key(portal_doc) == "B_Vishnu"
+    assert resolve_device_key(osagent_doc).startswith("WIOT-")
+    assert resolve_device_key(empty) == ""
+
+    mapped_portal = map_telemetry_doc_to_device(portal_doc)
+    assert mapped_portal is not None
+    assert mapped_portal.id == "B_Vishnu"
+    assert mapped_portal.vitals.cpu_percent == 37.5
+    assert mapped_portal.vitals.memory_percent == 75.6
+
+    mapped_agent = map_telemetry_doc_to_device(osagent_doc)
+    assert mapped_agent is not None
+    assert mapped_agent.vitals.cpu_percent == 17.0
+    assert mapped_agent.vitals.memory_percent == 82.4
+    assert mapped_agent.vitals.thread_count == 3500
+    assert mapped_agent.vitals.network_latency_ms == 28.4
+    assert mapped_agent.vitals.rdp_session_count is None
+
+    named_agent = {
+        **osagent_doc,
+        "device_name": "TEAMMATE-LAPTOP",
+        "hostname": "TEAMMATE-LAPTOP",
+    }
+    assert resolve_device_key(named_agent) == "TEAMMATE-LAPTOP"
+    assert resolve_human_label(named_agent, "WIOT-x") == "TEAMMATE-LAPTOP"
+    mapped_named = map_telemetry_doc_to_device(named_agent)
+    assert mapped_named is not None
+    assert mapped_named.id == "TEAMMATE-LAPTOP"
+    assert mapped_named.name == "TEAMMATE-LAPTOP"
+
+    assert map_telemetry_doc_to_device(empty) is None
+    print("mapper contract ok")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,4 +1,9 @@
-"""Map OS-agent Atlas telemetry documents → API Device / metrics shapes."""
+"""Map OS-agent Atlas telemetry documents → API Device / metrics shapes.
+
+Supports two on-disk shapes (P2 contract):
+1) Portal-style: device_name, cpu_utilization, memory_utilization, …
+2) OS-agent backend style: device_id, cpu_percent, memory{percent}, …
+"""
 
 from __future__ import annotations
 
@@ -30,16 +35,90 @@ def _as_utc(value: Any) -> datetime:
     return datetime.now(timezone.utc)
 
 
+def resolve_device_key(doc: dict[str, Any]) -> str:
+    """Canonical inventory key — prefer device_name, then device_id, hostname.
+
+    Contract (D): agents should always set a stable human `device_name` (hostname).
+    When present, that becomes the inventory key so UUID-only rows stop proliferating.
+    """
+    for key in ("device_name", "device_id", "deviceId", "hostname"):
+        raw = doc.get(key)
+        if raw is None:
+            continue
+        text = str(raw).strip()
+        if text and text.lower() not in {"none", "null"}:
+            return text
+    return ""
+
+
+def _is_technical_id(value: str) -> bool:
+    text = value.strip()
+    if not text:
+        return True
+    upper = text.upper()
+    if upper.startswith("WIOT-"):
+        return True
+    return len(text) == 36 and text.count("-") == 4
+
+
+def resolve_human_label(doc: dict[str, Any], fallback: str) -> str:
+    """Human display label — never prefer raw WIOT-/UUID when a hostname exists."""
+    for key in ("device_name", "hostname"):
+        raw = doc.get(key)
+        if raw is None:
+            continue
+        text = str(raw).strip()
+        if text and not _is_technical_id(text):
+            return text
+    if fallback and not _is_technical_id(fallback):
+        return fallback
+    return fallback
+
+
+def _first_number(*values: Any) -> float | None:
+    for value in values:
+        if isinstance(value, bool):
+            continue
+        if isinstance(value, (int, float)):
+            return float(value)
+        if isinstance(value, dict) and "percent" in value:
+            try:
+                return float(value.get("percent") or 0)
+            except (TypeError, ValueError):
+                return None
+    return None
+
+
 def _memory_percent(doc: dict[str, Any]) -> float:
-    memory = doc.get("memory_utilization")
-    if isinstance(memory, dict):
-        return float(memory.get("percent") or 0)
-    if isinstance(memory, (int, float)):
-        return float(memory)
-    return 0.0
+    value = _first_number(doc.get("memory_utilization"), doc.get("memory"))
+    return float(value or 0)
+
+
+def _cpu_percent(doc: dict[str, Any]) -> float:
+    value = _first_number(doc.get("cpu_utilization"), doc.get("cpu_percent"))
+    return float(value or 0)
+
+
+def _thread_count(doc: dict[str, Any]) -> int:
+    value = _first_number(doc.get("running_threads"), doc.get("total_threads"))
+    return int(value or 0)
+
+
+def _network_ms(doc: dict[str, Any]) -> float:
+    value = _first_number(
+        doc.get("network_response_time"),
+        doc.get("network_latency_ms"),
+    )
+    return float(value or 0)
 
 
 def _app_count(doc: dict[str, Any]) -> int:
+    if doc.get("running_applications_count") is not None:
+        try:
+            return int(doc.get("running_applications_count") or 0)
+        except (TypeError, ValueError):
+            pass
+
     apps = doc.get("running_applications")
     if isinstance(apps, dict):
         if "count" in apps:
@@ -47,6 +126,8 @@ def _app_count(doc: dict[str, Any]) -> int:
         listed = apps.get("apps")
         if isinstance(listed, list):
             return len(listed)
+    if isinstance(apps, list):
+        return len(apps)
     return 0
 
 
@@ -54,7 +135,18 @@ def _rdp_count(doc: dict[str, Any]) -> int | None:
     rdp = doc.get("remote_desktop_connections")
     if isinstance(rdp, dict) and "count" in rdp:
         return int(rdp.get("count") or 0)
+
+    sessions = doc.get("rdp_sessions")
+    if isinstance(sessions, (int, float)):
+        return int(sessions)
+    if isinstance(sessions, dict) and "count" in sessions:
+        return int(sessions.get("count") or 0)
+    # OS-agent may send "Unavailable"
     return None
+
+
+def as_utc(value: Any) -> datetime:
+    return _as_utc(value)
 
 
 def _derive_status(last_seen: datetime) -> DeviceStatus:
@@ -66,32 +158,35 @@ def _derive_status(last_seen: datetime) -> DeviceStatus:
     return DeviceStatus.OFFLINE
 
 
+def derive_status(last_seen: datetime) -> DeviceStatus:
+    return _derive_status(last_seen)
+
+
 def device_id_from_name(device_name: str) -> str:
     """Stable id for portal routes — agent uses hostname-style device_name."""
     return device_name.strip()
 
 
 def map_telemetry_doc_to_device(doc: dict[str, Any]) -> DeviceOut | None:
-    device_name = str(doc.get("device_name") or "").strip()
-    if not device_name:
+    device_key = resolve_device_key(doc)
+    if not device_key:
         return None
 
     last_seen = _as_utc(doc.get("timestamp"))
-    network = doc.get("network_response_time")
-    network_ms = float(network) if isinstance(network, (int, float)) else 0.0
+    label = resolve_human_label(doc, device_key)
 
     return DeviceOut(
-        id=device_id_from_name(device_name),
-        name=device_name,
-        hostname=device_name,
+        id=device_id_from_name(device_key),
+        name=label,
+        hostname=label,
         platform=DevicePlatform.WINDOWS,
         status=_derive_status(last_seen),
         lastSeenAt=last_seen,
         vitals=DeviceVitals(
-            cpuPercent=float(doc.get("cpu_utilization") or 0),
+            cpuPercent=_cpu_percent(doc),
             memoryPercent=_memory_percent(doc),
-            threadCount=int(doc.get("running_threads") or 0),
-            networkLatencyMs=network_ms,
+            threadCount=_thread_count(doc),
+            networkLatencyMs=_network_ms(doc),
             runningAppCount=_app_count(doc),
             rdpSessionCount=_rdp_count(doc),
         ),
@@ -103,42 +198,46 @@ def map_doc_to_metric_samples(doc: dict[str, Any], device_id: str) -> list[Metri
     recorded_at = _as_utc(doc.get("timestamp"))
     samples: list[MetricSampleOut] = []
 
-    if doc.get("cpu_utilization") is not None:
+    cpu = _first_number(doc.get("cpu_utilization"), doc.get("cpu_percent"))
+    if cpu is not None:
         samples.append(
             MetricSampleOut(
                 deviceId=device_id,
                 kind=MetricKind.CPU,
-                value=float(doc["cpu_utilization"]),
+                value=float(cpu),
                 unit="%",
                 recordedAt=recorded_at,
             )
         )
 
-    mem = _memory_percent(doc)
-    if doc.get("memory_utilization") is not None:
+    if doc.get("memory_utilization") is not None or doc.get("memory") is not None:
         samples.append(
             MetricSampleOut(
                 deviceId=device_id,
                 kind=MetricKind.MEMORY,
-                value=mem,
+                value=_memory_percent(doc),
                 unit="%",
                 recordedAt=recorded_at,
             )
         )
 
-    if doc.get("running_threads") is not None:
+    threads = _first_number(doc.get("running_threads"), doc.get("total_threads"))
+    if threads is not None:
         samples.append(
             MetricSampleOut(
                 deviceId=device_id,
                 kind=MetricKind.THREADS,
-                value=float(doc["running_threads"]),
+                value=float(threads),
                 unit="count",
                 recordedAt=recorded_at,
             )
         )
 
-    network = doc.get("network_response_time")
-    if isinstance(network, (int, float)):
+    network = _first_number(
+        doc.get("network_response_time"),
+        doc.get("network_latency_ms"),
+    )
+    if network is not None:
         samples.append(
             MetricSampleOut(
                 deviceId=device_id,
@@ -154,22 +253,34 @@ def map_doc_to_metric_samples(doc: dict[str, Any], device_id: str) -> list[Metri
 
 def map_doc_to_running_apps(doc: dict[str, Any]) -> list[RunningAppOut]:
     apps_block = doc.get("running_applications")
-    if not isinstance(apps_block, dict):
-        return []
-    names = apps_block.get("apps")
-    if not isinstance(names, list):
-        return []
+    names: list[Any] = []
+    if isinstance(apps_block, dict):
+        raw = apps_block.get("apps")
+        if isinstance(raw, list):
+            names = raw
+    elif isinstance(apps_block, list):
+        names = apps_block
+
     result: list[RunningAppOut] = []
-    for index, name in enumerate(names[:150]):
-        label = str(name).strip()
+    for index, entry in enumerate(names[:150]):
+        if isinstance(entry, dict):
+            label = str(entry.get("name") or entry.get("process") or "").strip()
+            pid = int(entry.get("pid") or index + 1)
+            cpu = float(entry.get("cpuPercent") or entry.get("cpu_percent") or 0)
+            mem = float(entry.get("memoryMb") or entry.get("memory_mb") or 0)
+        else:
+            label = str(entry).strip()
+            pid = index + 1
+            cpu = 0.0
+            mem = 0.0
         if not label:
             continue
         result.append(
             RunningAppOut(
                 name=label,
-                pid=index + 1,
-                cpuPercent=0.0,
-                memoryMb=0.0,
+                pid=pid,
+                cpuPercent=cpu,
+                memoryMb=mem,
             )
         )
     return result
