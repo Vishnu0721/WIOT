@@ -110,15 +110,31 @@ def get_cep_rules_collection(settings: Settings) -> Collection:
     ]
 
 
-def ping_mongo(settings: Settings) -> bool:
+def ping_mongo(settings: Settings, *, timeout_ms: int = 8000) -> bool:
+    """Best-effort reachability check. Use a short timeout_ms for /health."""
     if not is_mongo_configured(settings):
         return False
+    uri = settings.resolved_mongodb_uri
     try:
-        get_mongo_client(settings).admin.command("ping")
-        return True
+        # Dedicated short-lived client so health never waits on the shared
+        # client's 8s Atlas selection while the allowlist is wrong.
+        kwargs: dict[str, Any] = {
+            "serverSelectionTimeoutMS": max(200, int(timeout_ms)),
+            "connectTimeoutMS": max(200, int(timeout_ms)),
+        }
+        try:
+            import certifi
+
+            kwargs["tlsCAFile"] = certifi.where()
+        except ImportError:
+            pass
+        client = MongoClient(uri, **kwargs)
+        try:
+            client.admin.command("ping")
+            return True
+        finally:
+            client.close()
     except PyMongoError as exc:
-        # Do NOT close the shared client here — /health and /devices can race,
-        # and closing mid-use causes: "Cannot use MongoClient after close".
         logger.warning("MongoDB ping failed: %s", explain_mongo_error(exc))
         return False
 

@@ -2,9 +2,22 @@ import { fail, ok, type DataMeta, type ServiceResponse } from '@/domain/types'
 
 const DEFAULT_BASE = 'http://127.0.0.1:8000'
 
+/**
+ * API base URL.
+ * - Explicit VITE_API_BASE_URL (including empty "") wins.
+ * - In Vite dev, default to same-origin so the dev-server proxy is used
+ *   (avoids localhost↔127.0.0.1 Private Network Access "Failed to fetch").
+ * - Production build defaults to local API host.
+ */
 export function getApiBaseUrl(): string {
   const raw = import.meta.env.VITE_API_BASE_URL as string | undefined
-  return (raw?.trim() || DEFAULT_BASE).replace(/\/$/, '')
+  if (raw !== undefined) {
+    return raw.trim().replace(/\/$/, '')
+  }
+  if (import.meta.env.DEV) {
+    return ''
+  }
+  return DEFAULT_BASE
 }
 
 export function isApiModeEnabled(): boolean {

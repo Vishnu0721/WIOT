@@ -1,44 +1,44 @@
-/* wIoT light theme — sky / slate (calm, readable, no dark mode) */
+/* wIoT portal — Agent-aligned light theme (visual tokens only) */
 
 :root {
-  /* Surfaces */
-  --color-bg: #f0f4f8;
+  /* Surfaces — clean white cards on soft cool gray (matches OS Agent) */
+  --color-bg: #f4f6f9;
   --color-surface: #ffffff;
-  --color-surface-muted: #e8eef5;
-  --color-border: #d0dae6;
-  --color-border-strong: #aebccd;
+  --color-surface-muted: #eef2f7;
+  --color-border: #e2e8f0;
+  --color-border-strong: #cbd5e1;
 
   /* Text */
-  --color-text: #152033;
-  --color-text-muted: #5a6b82;
-  --color-text-subtle: #8494a8;
+  --color-text: #0f172a;
+  --color-text-muted: #64748b;
+  --color-text-subtle: #94a3b8;
 
-  /* Brand — slate blue */
-  --color-brand: #2f5f9e;
-  --color-brand-hover: #244b80;
-  --color-brand-soft: #e7eef8;
-  --color-brand-soft-strong: #d7e4f5;
+  /* Brand — clearer medium blue like Agent accents/toggles */
+  --color-brand: #2563eb;
+  --color-brand-hover: #1d4ed8;
+  --color-brand-soft: #eff6ff;
+  --color-brand-soft-strong: #dbeafe;
 
   /* Status */
-  --color-success: #1f7a4c;
-  --color-success-soft: #e6f5ed;
-  --color-warning: #9a6700;
-  --color-warning-soft: #fff4d6;
-  --color-danger: #b42318;
-  --color-danger-soft: #fdeceb;
-  --color-info: #2f5f9e;
-  --color-info-soft: #e7eef8;
+  --color-success: #16a34a;
+  --color-success-soft: #ecfdf3;
+  --color-warning: #ca8a04;
+  --color-warning-soft: #fef9c3;
+  --color-danger: #dc2626;
+  --color-danger-soft: #fef2f2;
+  --color-info: #2563eb;
+  --color-info-soft: #eff6ff;
 
-  /* Typography */
+  /* Typography — modern sans for UI + titles (Agent look) */
   --font-sans: 'Manrope', 'Segoe UI', sans-serif;
-  --font-display: 'Source Serif 4', Georgia, serif;
+  --font-display: 'Manrope', 'Segoe UI', sans-serif;
 
-  /* Layout */
+  /* Layout — rounded cards like Agent (~8–12px) */
   --radius-sm: 8px;
   --radius-md: 12px;
-  --radius-lg: 16px;
-  --shadow-sm: 0 1px 2px rgba(21, 32, 51, 0.06);
-  --shadow-md: 0 8px 24px rgba(21, 32, 51, 0.08);
+  --radius-lg: 14px;
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-md: 0 4px 16px rgba(15, 23, 42, 0.06);
   --nav-width: 240px;
   --header-height: 64px;
   --space-1: 0.25rem;
@@ -75,10 +75,8 @@ body {
   font-size: 15px;
   line-height: 1.5;
   color: var(--color-text);
-  background:
-    radial-gradient(ellipse 80% 50% at 100% -10%, #dce8f6 0%, transparent 55%),
-    radial-gradient(ellipse 60% 40% at 0% 100%, #e6edf5 0%, transparent 50%),
-    var(--color-bg);
+  /* Flat light canvas (Agent-style) — no heavy atmospheric gradients */
+  background: var(--color-bg);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
@@ -88,17 +86,17 @@ h2,
 h3 {
   margin: 0;
   font-family: var(--font-display);
-  font-weight: 600;
+  font-weight: 700;
   letter-spacing: -0.02em;
   color: var(--color-text);
 }
 
 h1 {
-  font-size: clamp(1.6rem, 2.5vw, 2rem);
+  font-size: clamp(1.5rem, 2.4vw, 1.85rem);
 }
 
 h2 {
-  font-size: clamp(1.25rem, 2vw, 1.5rem);
+  font-size: clamp(1.15rem, 1.8vw, 1.35rem);
 }
 
 p {
