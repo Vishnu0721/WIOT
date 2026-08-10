@@ -11,12 +11,38 @@ interval instead of dying.
 """
 
 from dataclasses import dataclass
+from urllib.parse import urlparse
 
 import httpx
 
 import device_identity
 
 REQUEST_TIMEOUT = 10.0
+
+
+def validate_server_url(url: str) -> str:
+    """Return the normalised backend URL, or raise ValueError explaining why
+    it is unusable. Without this a typo is only discovered later, as a stream
+    of opaque connection errors on every collection tick."""
+    raw = (url or "").strip()
+    if not raw:
+        raise ValueError("Server URL cannot be empty")
+    if any(ch.isspace() for ch in raw):
+        raise ValueError("Server URL must not contain spaces")
+
+    candidate = raw if "://" in raw else f"http://{raw}"
+    parsed = urlparse(candidate)
+
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError(f"scheme must be http or https, got '{parsed.scheme}'")
+    try:
+        parsed.port
+    except ValueError as e:
+        raise ValueError(str(e)) from e
+    if not parsed.hostname:
+        raise ValueError("URL must include a host, e.g. http://localhost:8000")
+
+    return candidate.rstrip("/")
 
 
 @dataclass

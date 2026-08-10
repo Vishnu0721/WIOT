@@ -13,6 +13,7 @@ Rejections are logged and never executed.
 
 import asyncio
 import platform
+import re
 import subprocess
 import threading
 from urllib.parse import urlparse
@@ -30,13 +31,44 @@ from logger import get_logger
 logger = get_logger()
 
 
+# A bare hostname, IPv4 literal, or bracketed IPv6 literal. urlparse happily
+# returns a "hostname" containing spaces, which then reaches the server and
+# fails at bind time with an opaque getaddrinfo error — so validate here.
+_HOST_RE = re.compile(r"^(?:[A-Za-z0-9](?:[A-Za-z0-9\-]*[A-Za-z0-9])?)(?:\.[A-Za-z0-9\-]+)*$")
+
+
 def parse_webhook_url(url: str) -> tuple[str, int]:
-    """Extract (host, port) from a URL like http://localhost:5000."""
-    candidate = url if "://" in url else f"http://{url}"
+    """Extract (host, port) from a URL like http://localhost:5000.
+
+    Raises ValueError with a human-readable reason for anything the server
+    could not actually bind to.
+    """
+    raw = (url or "").strip()
+    if not raw:
+        raise ValueError("URL cannot be empty")
+    if any(ch.isspace() for ch in raw):
+        raise ValueError("URL must not contain spaces")
+
+    candidate = raw if "://" in raw else f"http://{raw}"
     parsed = urlparse(candidate)
-    if not parsed.hostname:
+
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError(f"scheme must be http or https, got '{parsed.scheme}'")
+
+    try:
+        port = parsed.port
+    except ValueError as e:
+        raise ValueError(str(e)) from e
+
+    host = parsed.hostname
+    if not host:
         raise ValueError("URL must include a host, e.g. http://localhost:5000")
-    return parsed.hostname, parsed.port or 80
+
+    # IPv6 literals arrive from urlparse already stripped of their brackets.
+    if ":" not in host and not _HOST_RE.match(host):
+        raise ValueError(f"'{host}' is not a valid host name")
+
+    return host, port or (443 if parsed.scheme == "https" else 80)
 
 
 def _execute(normalized: dict) -> tuple[bool, str]:

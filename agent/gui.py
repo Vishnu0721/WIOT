@@ -27,8 +27,6 @@ from PySide6.QtGui import QColor, QGuiApplication, QPainter
 from PySide6.QtWidgets import (
     QAbstractButton,
     QComboBox,
-    QDialog,
-    QDialogButtonBox,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -51,6 +49,7 @@ import guardrails
 import icons
 import metric_catalog
 import secure_store
+import telemetry_client
 import webhook
 from logger import get_logger
 
@@ -206,7 +205,6 @@ QScrollBar::handle:vertical:hover {{ background: #adb6c2; }}
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0px; }}
 QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: none; }}
 
-QDialog {{ background-color: {BG}; }}
 """
 
 
@@ -511,53 +509,6 @@ class TitleBar(QFrame):
 
     def mouseDoubleClickEvent(self, event) -> None:
         self._toggle_max()
-
-
-class SettingsDialog(QDialog):
-    def __init__(self, server_url: str, device_token: str, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle("Server Settings")
-        self.setMinimumWidth(430)
-        self.setStyleSheet(QSS)
-
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(18, 16, 18, 16)
-        layout.setSpacing(8)
-
-        for label_text in ("Server URL",):
-            lbl = QLabel(label_text)
-            lbl.setObjectName("fieldLabel")
-            layout.addWidget(lbl)
-        self.edit_url = QLineEdit(server_url)
-        self.edit_url.setPlaceholderText("http://localhost:8000")
-        layout.addWidget(self.edit_url)
-
-        layout.addSpacing(4)
-        token_label = QLabel("Device Token")
-        token_label.setObjectName("fieldLabel")
-        layout.addWidget(token_label)
-        self.edit_token = QLineEdit(device_token)
-        self.edit_token.setEchoMode(QLineEdit.Password)
-        layout.addWidget(self.edit_token)
-
-        hint = QLabel(
-            "Token stored encrypted with Windows DPAPI."
-            if secure_store.is_encrypted()
-            else "Token stored with owner-only (0600) file permissions."
-        )
-        hint.setObjectName("hint")
-        hint.setWordWrap(True)
-        layout.addWidget(hint)
-
-        layout.addSpacing(6)
-        buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
-        buttons.button(QDialogButtonBox.Save).setObjectName("primary")
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
-
-    def values(self) -> tuple[str, str]:
-        return self.edit_url.text().strip(), self.edit_token.text().strip()
 
 
 class SignalBridge(QObject):
@@ -1311,10 +1262,14 @@ class MainWindow(QMainWindow):
         self.logger.log("INFO", f"Collection interval set to {value} seconds")
 
     def _on_save_server(self) -> None:
-        url = self.edit_server_url.text().strip()
-        if not url:
-            self.logger.log("WARNING", "Settings not saved", "Server URL cannot be empty")
+        try:
+            url = telemetry_client.validate_server_url(self.edit_server_url.text())
+        except ValueError as e:
+            self.logger.log("ERROR", "Server URL not saved", str(e))
+            self.edit_server_url.setText(self.cfg["server_url"])
             return
+
+        self.edit_server_url.setText(url)
         token = self.edit_token.text().strip()
         self.cfg["server_url"] = url
         config.save_config(self.cfg)
