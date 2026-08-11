@@ -3,6 +3,8 @@ import type {
   AssistantChatReply,
   AuthSession,
   Device,
+  DeviceCommand,
+  CommandType,
   LoginCredentials,
   MetricSample,
   RunningApp,
@@ -21,11 +23,22 @@ export interface IAuthService {
 export interface IDeviceService {
   listDevices(): Promise<ServiceResponse<Device[]>>
   getDevice(deviceId: string): Promise<ServiceResponse<Device>>
+  updateDevice(
+    deviceId: string,
+    name: string,
+  ): Promise<ServiceResponse<Device>>
+  deleteDevice(deviceId: string): Promise<ServiceResponse<{ deviceId: string }>>
   getMetricHistory(
     deviceId: string,
     hours?: number,
   ): Promise<ServiceResponse<MetricSample[]>>
   getRunningApps(deviceId: string): Promise<ServiceResponse<RunningApp[]>>
+  listCommands(deviceId: string): Promise<ServiceResponse<DeviceCommand[]>>
+  queueCommand(
+    deviceId: string,
+    type: CommandType,
+    note?: string,
+  ): Promise<ServiceResponse<DeviceCommand>>
 }
 
 /** Alert inbox contract. */

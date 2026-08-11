@@ -89,8 +89,9 @@ export function SettingsPage() {
             </div>
             <div className="webhook-info">
               <p>
-                Open a device under Devices to send Restart, OTA, or Reset RDP
-                (stubs until Part 2).
+                Open a device under Devices to send Restart (live webhook when
+                the OS agent has registered a <code>webhook_url</code>). OTA and
+                RDP stay unavailable until their agent payloads are supported.
               </p>
               <Link className="btn btn--secondary btn--sm" to="/devices">
                 Go to devices

@@ -87,6 +87,22 @@ class MemoryDeviceRepository(IDeviceRepository):
             self._devices[device.id] = device
             return device
 
+    def delete_device(self, device_id: str) -> bool:
+        with _STORE_LOCK:
+            return self._devices.pop(device_id, None) is not None
+
+    def rename_device(self, device_id: str, new_name: str) -> DeviceOut | None:
+        label = new_name.strip()
+        if not label:
+            return None
+        with _STORE_LOCK:
+            device = self._devices.get(device_id)
+            if device is None:
+                return None
+            updated = device.model_copy(update={"name": label, "hostname": label})
+            self._devices[device_id] = updated
+            return updated
+
 
 class MemoryTelemetryRepository(ITelemetryRepository):
     def __init__(self) -> None:
@@ -137,6 +153,11 @@ class MemoryTelemetryRepository(ITelemetryRepository):
         with _STORE_LOCK:
             self._batches.add(batch_id)
 
+    def delete_for_device(self, device_id: str) -> None:
+        with _STORE_LOCK:
+            self._samples = [s for s in self._samples if s.device_id != device_id]
+            self._apps.pop(device_id, None)
+
 
 class MemoryAlertRepository(IAlertRepository):
     def __init__(self) -> None:
@@ -163,6 +184,17 @@ class MemoryAlertRepository(IAlertRepository):
             self._alerts[alert.id] = alert
             return alert
 
+    def delete_for_device(self, device_id: str) -> int:
+        with _STORE_LOCK:
+            remove_ids = [
+                alert_id
+                for alert_id, alert in self._alerts.items()
+                if alert.device_id == device_id
+            ]
+            for alert_id in remove_ids:
+                del self._alerts[alert_id]
+            return len(remove_ids)
+
 
 class MemoryCommandRepository(ICommandRepository):
     def __init__(self) -> None:
@@ -184,6 +216,11 @@ class MemoryCommandRepository(ICommandRepository):
     def get(self, command_id: str) -> CommandOut | None:
         with _STORE_LOCK:
             return self._commands.get(command_id)
+
+    def save(self, command: CommandOut) -> CommandOut:
+        with _STORE_LOCK:
+            self._commands[command.id] = command
+            return command
 
 
 class MemoryUnitOfWork(UnitOfWork):

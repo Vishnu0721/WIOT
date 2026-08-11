@@ -110,6 +110,14 @@ def get_cep_rules_collection(settings: Settings) -> Collection:
     ]
 
 
+def get_devices_collection(settings: Settings) -> Collection:
+    """OS-agent device registry (webhook_url per device_id)."""
+    client = get_mongo_client(settings)
+    return client[settings.resolved_mongodb_database][
+        settings.resolved_mongodb_devices_collection
+    ]
+
+
 def ping_mongo(settings: Settings, *, timeout_ms: int = 8000) -> bool:
     """Best-effort reachability check. Use a short timeout_ms for /health."""
     if not is_mongo_configured(settings):

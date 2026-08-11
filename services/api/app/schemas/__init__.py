@@ -99,6 +99,20 @@ class DeviceOut(ApiModel):
     tags: list[str]
 
 
+class DeviceUpdateIn(BaseModel):
+    """Admin rename — updates display identity fields on stored telemetry."""
+
+    name: str = Field(min_length=1, max_length=120)
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class DeviceDeleteOut(ApiModel):
+    device_id: str = Field(alias="deviceId")
+    deleted_telemetry: int = Field(alias="deletedTelemetry")
+    deleted_alerts: int = Field(alias="deletedAlerts")
+
+
 class MetricSampleOut(ApiModel):
     device_id: str = Field(alias="deviceId")
     kind: MetricKind

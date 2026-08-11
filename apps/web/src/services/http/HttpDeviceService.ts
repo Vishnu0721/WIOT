@@ -1,5 +1,7 @@
 import type {
+  CommandType,
   Device,
+  DeviceCommand,
   MetricSample,
   RunningApp,
   ServiceResponse,
@@ -26,6 +28,18 @@ function ensureLegacyCleared(): void {
 
 function encodeDeviceId(deviceId: string): string {
   return encodeURIComponent(deviceId)
+}
+
+function clearDeviceBrowserCache(deviceId: string): void {
+  try {
+    window.localStorage.removeItem(`wiot.fleetCache.v1:${BrowserCacheKeys.devices}`)
+    window.localStorage.removeItem(
+      `wiot.fleetCache.v1:${BrowserCacheKeys.device(deviceId)}`,
+    )
+    window.localStorage.removeItem(`wiot.fleetCache.v1:${BrowserCacheKeys.alerts}`)
+  } catch {
+    // ignore
+  }
 }
 
 function withLiveBrowserFallback<T>(
@@ -100,6 +114,56 @@ export class HttpDeviceService implements IDeviceService {
   getRunningApps(deviceId: string): Promise<ServiceResponse<RunningApp[]>> {
     return this.client.request<RunningApp[]>(
       `/api/v1/devices/${encodeDeviceId(deviceId)}/apps`,
+    )
+  }
+
+  async updateDevice(
+    deviceId: string,
+    name: string,
+  ): Promise<ServiceResponse<Device>> {
+    const result = await this.client.request<Device>(
+      `/api/v1/devices/${encodeDeviceId(deviceId)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ name }),
+      },
+    )
+    if (result.ok) {
+      clearDeviceBrowserCache(deviceId)
+    }
+    return result
+  }
+
+  async deleteDevice(
+    deviceId: string,
+  ): Promise<ServiceResponse<{ deviceId: string }>> {
+    const result = await this.client.request<{ deviceId: string }>(
+      `/api/v1/devices/${encodeDeviceId(deviceId)}`,
+      { method: 'DELETE' },
+    )
+    if (result.ok) {
+      clearDeviceBrowserCache(deviceId)
+    }
+    return result
+  }
+
+  listCommands(deviceId: string): Promise<ServiceResponse<DeviceCommand[]>> {
+    return this.client.request<DeviceCommand[]>(
+      `/api/v1/devices/${encodeDeviceId(deviceId)}/commands`,
+    )
+  }
+
+  queueCommand(
+    deviceId: string,
+    type: CommandType,
+    note?: string,
+  ): Promise<ServiceResponse<DeviceCommand>> {
+    return this.client.request<DeviceCommand>(
+      `/api/v1/devices/${encodeDeviceId(deviceId)}/commands`,
+      {
+        method: 'POST',
+        body: JSON.stringify(note ? { type, note } : { type }),
+      },
     )
   }
 }

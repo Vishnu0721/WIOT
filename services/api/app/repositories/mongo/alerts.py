@@ -78,6 +78,15 @@ class MongoAlertRepository(IAlertRepository):
             raise
         return alert
 
+    def delete_for_device(self, device_id: str) -> int:
+        collection = get_alerts_collection(self._settings)
+        try:
+            result = collection.delete_many({"deviceId": device_id})
+        except PyMongoError:
+            logger.exception("Mongo delete_for_device alerts failed")
+            raise
+        return int(result.deleted_count)
+
     def find_open_alert(self, device_id: str, title: str) -> AlertOut | None:
         """Return an unacknowledged alert for the same device + title (dedupe)."""
         collection = get_alerts_collection(self._settings)

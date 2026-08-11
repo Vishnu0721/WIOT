@@ -200,6 +200,23 @@
   font-size: 0.85rem;
 }
 
+.table__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  white-space: nowrap;
+}
+
+.device-actions-error {
+  margin: 0 0 var(--space-3);
+  color: var(--color-danger);
+  font-size: 0.875rem;
+}
+
+.device-card__actions {
+  margin-top: var(--space-3);
+}
+
 .badge {
   display: inline-flex;
   align-items: center;
@@ -444,6 +461,11 @@
   color: var(--color-brand);
   font-size: 0.88rem;
   font-weight: 600;
+}
+
+.toast--danger {
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
 }
 
 .filters {

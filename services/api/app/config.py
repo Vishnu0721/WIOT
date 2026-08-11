@@ -39,6 +39,9 @@ class Settings(BaseSettings):
     mongodb_collection: str = "telemetry"
     mongodb_alerts_collection: str = "alerts"
     mongodb_cep_rules_collection: str = "cep_rules"
+    mongodb_devices_collection: str = "devices"
+    webhook_auth_token: str = ""
+    agent_webhook_timeout_seconds: float = Field(default=20.0, ge=2.0, le=60.0)
     local_cache_enabled: bool = True
     local_cache_dir: str = ""
     alert_evaluator_enabled: bool = True
@@ -86,6 +89,23 @@ class Settings(BaseSettings):
     @property
     def resolved_mongodb_cep_rules_collection(self) -> str:
         return (self.mongodb_cep_rules_collection or "cep_rules").strip()
+
+    @property
+    def resolved_mongodb_devices_collection(self) -> str:
+        return (
+            self.mongodb_devices_collection
+            or os.getenv("DEVICES_COLLECTION")
+            or "devices"
+        ).strip()
+
+    @property
+    def resolved_webhook_auth_token(self) -> str:
+        """Token the OS agent expects as X-Auth-Token on /command."""
+        return (
+            self.webhook_auth_token
+            or os.getenv("WEBHOOK_AUTH_TOKEN")
+            or ""
+        ).strip()
 
 
 @lru_cache

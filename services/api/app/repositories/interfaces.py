@@ -95,6 +95,10 @@ class IAlertRepository(ABC):
     def save_alert(self, alert: AlertOut) -> AlertOut:
         raise NotImplementedError
 
+    @abstractmethod
+    def delete_for_device(self, device_id: str) -> int:
+        raise NotImplementedError
+
 
 class ICommandRepository(ABC):
     @abstractmethod
@@ -107,6 +111,10 @@ class ICommandRepository(ABC):
 
     @abstractmethod
     def get(self, command_id: str) -> CommandOut | None:
+        raise NotImplementedError
+
+    @abstractmethod
+    def save(self, command: CommandOut) -> CommandOut:
         raise NotImplementedError
 
 

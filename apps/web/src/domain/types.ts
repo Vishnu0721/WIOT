@@ -91,6 +91,33 @@ export interface RunningApp {
   memoryMb: number
 }
 
+export const CommandType = {
+  Restart: 'restart',
+  Ota: 'ota',
+  RdpReset: 'rdp_reset',
+} as const
+
+export type CommandType = (typeof CommandType)[keyof typeof CommandType]
+
+export const CommandStatus = {
+  Queued: 'queued',
+  Sent: 'sent',
+  Acked: 'acked',
+  Failed: 'failed',
+} as const
+
+export type CommandStatus = (typeof CommandStatus)[keyof typeof CommandStatus]
+
+export interface DeviceCommand {
+  id: string
+  deviceId: string
+  type: CommandType
+  status: CommandStatus
+  requestedBy: string
+  createdAt: string
+  note?: string | null
+}
+
 export interface Alert {
   id: string
   deviceId: string

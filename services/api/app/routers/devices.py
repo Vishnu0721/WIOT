@@ -1,12 +1,15 @@
 from fastapi import APIRouter, Depends, Query
 
-from app.deps import AuthenticatedUser, get_current_user, get_uow
+from app.deps import AuthenticatedUser, get_current_user, get_uow, require_roles
 from app.repositories.interfaces import UnitOfWork
 from app.schemas import (
+    DeviceDeleteOut,
     DeviceOut,
+    DeviceUpdateIn,
     MetricSampleOut,
     RunningAppOut,
     SuccessEnvelope,
+    UserRole,
 )
 from app.services.device_service import DeviceService
 
@@ -28,6 +31,27 @@ def get_device(
     uow: UnitOfWork = Depends(get_uow),
 ) -> SuccessEnvelope[DeviceOut]:
     return DeviceService(uow).get_device(device_id).envelope()
+
+
+@router.patch("/{device_id}", response_model=SuccessEnvelope[DeviceOut])
+def update_device(
+    device_id: str,
+    payload: DeviceUpdateIn,
+    _: AuthenticatedUser = Depends(require_roles(UserRole.ADMIN)),
+    uow: UnitOfWork = Depends(get_uow),
+) -> SuccessEnvelope[DeviceOut]:
+    device = DeviceService(uow).update_device(device_id, payload.name)
+    return SuccessEnvelope(data=device)
+
+
+@router.delete("/{device_id}", response_model=SuccessEnvelope[DeviceDeleteOut])
+def delete_device(
+    device_id: str,
+    _: AuthenticatedUser = Depends(require_roles(UserRole.ADMIN)),
+    uow: UnitOfWork = Depends(get_uow),
+) -> SuccessEnvelope[DeviceDeleteOut]:
+    result = DeviceService(uow).delete_device(device_id)
+    return SuccessEnvelope(data=result)
 
 
 @router.get(

@@ -102,7 +102,8 @@ _SORT_TS_EXPR: dict[str, Any] = {
 }
 
 
-def _identity_filter(device_id: str) -> dict[str, Any]:
+def identity_filter(device_id: str) -> dict[str, Any]:
+    """Match telemetry docs for a portal inventory id."""
     return {
         "$or": [
             {"device_name": device_id},
@@ -110,6 +111,10 @@ def _identity_filter(device_id: str) -> dict[str, Any]:
             {"hostname": device_id},
         ]
     }
+
+
+def _identity_filter(device_id: str) -> dict[str, Any]:
+    return identity_filter(device_id)
 
 
 def _ensure_utc(value: datetime) -> datetime:
@@ -207,6 +212,35 @@ class MongoTelemetryReader:
             samples.extend(map_doc_to_metric_samples(doc, device_id))
         samples.sort(key=lambda sample: sample.recorded_at)
         return samples
+
+    def rename_device(self, device_id: str, new_name: str) -> DeviceOut | None:
+        """Set device_name/hostname on all matching telemetry docs; return updated device."""
+        label = new_name.strip()
+        if not label:
+            return None
+        collection = get_telemetry_collection(self._settings)
+        try:
+            result = collection.update_many(
+                _identity_filter(device_id),
+                {"$set": {"device_name": label, "hostname": label}},
+            )
+        except PyMongoError as exc:
+            logger.exception("Mongo rename_device failed: %s", exc)
+            raise
+        if result.matched_count == 0:
+            return None
+        # Identity may now be the new name (device_name preferred over device_id).
+        return self.get_device(label) or self.get_device(device_id)
+
+    def delete_device(self, device_id: str) -> int:
+        """Remove all telemetry documents for this identity. Returns deleted count."""
+        collection = get_telemetry_collection(self._settings)
+        try:
+            result = collection.delete_many(_identity_filter(device_id))
+        except PyMongoError as exc:
+            logger.exception("Mongo delete_device failed: %s", exc)
+            raise
+        return int(result.deleted_count)
 
     def get_running_apps(self, device_id: str) -> list[RunningAppOut]:
         collection = get_telemetry_collection(self._settings)

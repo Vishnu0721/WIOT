@@ -100,9 +100,9 @@ python scripts/diagnose_fleet.py
 
 or `GET /api/v1/diagnostics/fleet` (admin JWT). Check `osagentStyleDocCount` — should trend toward 0 once agents always send `device_name`.
 
-## Commands (Phase 1 stub)
+## Commands
 
-Portal/admin can queue:
+Portal/admin:
 
 `POST /api/v1/devices/{deviceId}/commands`
 
@@ -110,12 +110,26 @@ Portal/admin can queue:
 { "type": "restart" }
 ```
 
-Types: `restart` | `ota` | `rdp_reset` (Windows only).
+| Portal `type` | Delivered to agent? | Notes |
+|---------------|---------------------|-------|
+| `restart` | **Yes** | POSTs to the agent `webhook_url` → `/command` with `{ "command": "restart", "device_id": "<WIOT-…>" }` |
+| `ota` | No | Agent needs `ota_update` + version/url/sha256; portal does not collect these yet |
+| `rdp_reset` | No | Not in the OS agent allow-list |
 
-Status is stored as `queued`. **Signed webhook delivery to the agent is not implemented yet.**
+### Live delivery requirements
+
+1. `MONGODB_URI` configured on the portal API
+2. Device row in Mongo `devices` collection with `device_id` + `webhook_url` (from OS agent register)
+3. Optional shared secret: portal `WIOT_WEBHOOK_AUTH_TOKEN` / `WEBHOOK_AUTH_TOKEN` must match the agent `WEBHOOK_AUTH_TOKEN` (`X-Auth-Token` header)
+4. Agent webhook listener running and reachable from the API host
+
+On success the command status becomes `sent`. On unreachable agent / missing registry / agent rejection: `failed` and HTTP 502.
+
+Memory mode (no Mongo): command stays `queued` locally only.
 
 ## Storage note
 
 - Portal JWT auth/users remain in-memory for local demo.
 - Fleet inventory/alerts read MongoDB Atlas when `MONGODB_URI` / `WIOT_MONGODB_URI` is set.
+- Device webhook targets are read from the Mongo `devices` collection (same registry the OS agent backend writes on register).
 - `POST /api/v1/telemetry/batch` still uses in-memory storage in this API unless a later phase wires it to Atlas.
