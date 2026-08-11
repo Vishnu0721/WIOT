@@ -95,7 +95,7 @@ def _extract_status_query(message: str) -> str | None:
 
 
 class IAssistantService(ABC):
-    """Swap DataBackedAssistantService for an LLM provider later without UI changes."""
+    """Data-backed fleet Q&A. Generative LLM is out of scope; keep this interface if one is added later."""
 
     @abstractmethod
     def chat(self, message: str) -> AssistantChatOut:

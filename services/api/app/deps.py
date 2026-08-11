@@ -2,12 +2,15 @@ from dataclasses import dataclass
 
 from fastapi import Depends, Header, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pymongo.errors import PyMongoError
 
 from app.config import Settings, get_settings
 from app.repositories.interfaces import UnitOfWork
 from app.repositories.memory.store import MemoryUnitOfWork, seed_memory_uow
+from app.repositories.mongo.client import explain_mongo_error
 from app.schemas import UserOut, UserRole
 from app.security.tokens import decode_access_token
+from app.services.user_access import resolve_user_repository
 
 _bearer = HTTPBearer(auto_error=False)
 _uow: MemoryUnitOfWork | None = None
@@ -46,7 +49,16 @@ def get_current_user(
         ) from exc
 
     user_id = str(payload.get("sub", ""))
-    user = uow.users.get_by_id(user_id)
+    try:
+        user = resolve_user_repository(uow, settings).get_by_id(user_id)
+    except PyMongoError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "MONGO_UNAVAILABLE",
+                "message": f"Could not read users: {explain_mongo_error(exc)}",
+            },
+        ) from exc
     if user is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

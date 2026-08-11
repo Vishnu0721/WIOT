@@ -1,6 +1,8 @@
 from abc import ABC, abstractmethod
 from datetime import datetime
 
+from pydantic import Field
+
 from app.schemas import (
     AlertOut,
     AlertSeverity,
@@ -20,7 +22,7 @@ from app.schemas import (
 
 
 class UserRecord(UserOut):
-    password_hash: str
+    password_hash: str = Field(alias="passwordHash")
 
 
 class IUserRepository(ABC):
@@ -34,6 +36,10 @@ class IUserRepository(ABC):
 
     @abstractmethod
     def get_by_id(self, user_id: str) -> UserOut | None:
+        raise NotImplementedError
+
+    @abstractmethod
+    def upsert(self, user: UserRecord) -> UserRecord:
         raise NotImplementedError
 
 

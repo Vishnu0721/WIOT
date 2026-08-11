@@ -6,10 +6,10 @@ import {
 } from '@/domain/types'
 import type { IDeviceService } from '@/services/interfaces'
 import type {
-  CommandType,
   Device,
   DeviceCommand,
   MetricSample,
+  QueueCommandInput,
   RunningApp,
 } from '@/domain/types'
 import {
@@ -106,28 +106,33 @@ export class MockDeviceService implements IDeviceService {
 
   async queueCommand(
     deviceId: string,
-    type: CommandType,
-    note?: string,
+    input: QueueCommandInput,
   ): Promise<ServiceResponse<DeviceCommand>> {
     await delay()
     const exists = mockDevices.some((entry) => entry.id === deviceId)
     if (!exists) {
       return fail('DEVICE_NOT_FOUND', `Device "${deviceId}" was not found.`)
     }
-    if (type !== 'restart') {
-      return fail(
-        'COMMAND_UNSUPPORTED',
-        `Command type "${type}" is not deliverable in mock mode.`,
-      )
+    if (input.type === 'ota') {
+      if (!input.otaVersion || !input.otaUrl || !input.otaSha256) {
+        return fail(
+          'COMMAND_UNSUPPORTED',
+          'OTA requires otaVersion, otaUrl, and otaSha256.',
+        )
+      }
     }
     const command: DeviceCommand = {
       id: `cmd-mock-${Date.now().toString(16)}`,
       deviceId,
-      type,
+      type: input.type,
       status: CommandStatus.Queued,
       requestedBy: 'user-admin',
       createdAt: new Date().toISOString(),
-      note: note ?? 'Queued in mock mode (no live agent webhook).',
+      note:
+        input.note ??
+        (input.type === 'ota'
+          ? `Queued OTA ${input.otaVersion} in mock mode.`
+          : 'Queued in mock mode (no live agent webhook).'),
     }
     mockCommands.unshift(command)
     return ok(command)

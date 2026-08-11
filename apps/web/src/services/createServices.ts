@@ -2,11 +2,13 @@ import type { AppServices } from '@/services/interfaces'
 import { HttpAlertService, HttpUserService } from '@/services/http/HttpAlertService'
 import { HttpAssistantService } from '@/services/http/HttpAssistantService'
 import { HttpAuthService } from '@/services/http/HttpAuthService'
+import { HttpCepService } from '@/services/http/HttpCepService'
 import { HttpDeviceService } from '@/services/http/HttpDeviceService'
 import { isApiModeEnabled } from '@/services/http/apiClient'
 import { MockAlertService } from '@/services/mock/MockAlertService'
 import { MockAssistantService } from '@/services/mock/MockAssistantService'
 import { MockAuthService } from '@/services/mock/MockAuthService'
+import { MockCepService } from '@/services/mock/MockCepService'
 import { MockDeviceService } from '@/services/mock/MockDeviceService'
 import { MockUserService } from '@/services/mock/MockUserService'
 
@@ -19,6 +21,7 @@ export function createMockServices(): AppServices {
     devices,
     alerts,
     users: new MockUserService(),
+    cep: new MockCepService(),
     assistant: new MockAssistantService(devices, alerts),
   }
 }
@@ -29,6 +32,7 @@ export function createHttpServices(): AppServices {
     devices: new HttpDeviceService(),
     alerts: new HttpAlertService(),
     users: new HttpUserService(),
+    cep: new HttpCepService(),
     assistant: new HttpAssistantService(),
   }
 }

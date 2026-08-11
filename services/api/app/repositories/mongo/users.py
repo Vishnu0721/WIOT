@@ -1,0 +1,157 @@
+"""Mongo-backed portal users (`portal_users`).
+
+Seed demo admin/viewer once when the collection is empty — never overwrite
+existing rows (passwords and custom users stay durable across API restarts).
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+from datetime import datetime, timezone
+from typing import Any
+
+from pymongo import ASCENDING
+from pymongo.errors import PyMongoError
+
+from app.config import Settings, get_settings
+from app.repositories.interfaces import IUserRepository, UserRecord
+from app.repositories.mongo.client import get_portal_users_collection
+from app.schemas import UserOut, UserRole
+from app.security.passwords import hash_password
+
+logger = logging.getLogger("wiot.api.mongo.users")
+
+_indexes_ready = False
+_seed_lock = threading.Lock()
+_seeded_for: set[str] = set()
+
+
+def _ensure_indexes(settings: Settings) -> None:
+    global _indexes_ready
+    if _indexes_ready:
+        return
+    collection = get_portal_users_collection(settings)
+    try:
+        collection.create_index([("id", ASCENDING)], unique=True)
+        collection.create_index([("email", ASCENDING)], unique=True)
+        _indexes_ready = True
+    except PyMongoError as exc:
+        logger.warning("Could not ensure portal_users indexes: %s", exc)
+
+
+def _doc_to_record(doc: dict[str, Any]) -> UserRecord:
+    payload = {k: v for k, v in doc.items() if k != "_id"}
+    if "id" not in payload and doc.get("_id") is not None:
+        payload["id"] = str(doc["_id"])
+    return UserRecord.model_validate(payload)
+
+
+def _demo_users() -> list[UserRecord]:
+    password_hash = hash_password("wiot-demo")
+    return [
+        UserRecord(
+            id="user-admin",
+            email="admin@wiot.app",
+            displayName="Alex Admin",
+            role=UserRole.ADMIN,
+            createdAt=datetime(2026, 1, 10, 9, 0, tzinfo=timezone.utc),
+            passwordHash=password_hash,
+        ),
+        UserRecord(
+            id="user-viewer",
+            email="viewer@wiot.app",
+            displayName="Vera Viewer",
+            role=UserRole.VIEWER,
+            createdAt=datetime(2026, 2, 14, 11, 30, tzinfo=timezone.utc),
+            passwordHash=password_hash,
+        ),
+    ]
+
+
+class MongoUserRepository(IUserRepository):
+    def __init__(self, settings: Settings | None = None) -> None:
+        self._settings = settings or get_settings()
+        _ensure_indexes(self._settings)
+        self._ensure_demo_seed()
+
+    def _collection_key(self) -> str:
+        return (
+            f"{self._settings.resolved_mongodb_database}:"
+            f"{self._settings.resolved_mongodb_portal_users_collection}"
+        )
+
+    def _ensure_demo_seed(self) -> None:
+        """Insert demo users only when portal_users is empty."""
+        key = self._collection_key()
+        if key in _seeded_for:
+            return
+        with _seed_lock:
+            if key in _seeded_for:
+                return
+            collection = get_portal_users_collection(self._settings)
+            try:
+                count = collection.count_documents({})
+            except PyMongoError:
+                logger.exception("Could not count portal_users for seed")
+                raise
+            if count == 0:
+                for user in _demo_users():
+                    self.upsert(user)
+                logger.info(
+                    "Seeded demo portal_users (admin@wiot.app / viewer@wiot.app)"
+                )
+            _seeded_for.add(key)
+
+    def list_users(self) -> list[UserOut]:
+        collection = get_portal_users_collection(self._settings)
+        try:
+            docs = list(collection.find({}).sort("email", ASCENDING))
+        except PyMongoError:
+            logger.exception("Mongo list_users failed")
+            raise
+        return [
+            UserOut.model_validate(record.model_dump(by_alias=True))
+            for record in (_doc_to_record(doc) for doc in docs)
+        ]
+
+    def get_by_email(self, email: str) -> UserRecord | None:
+        collection = get_portal_users_collection(self._settings)
+        needle = email.strip().lower()
+        try:
+            doc = collection.find_one({"email": needle})
+            if doc is None:
+                # Case-insensitive fallback for older/manual rows.
+                doc = collection.find_one(
+                    {"email": {"$regex": f"^{needle}$", "$options": "i"}}
+                )
+        except PyMongoError:
+            logger.exception("Mongo get_by_email failed")
+            raise
+        if doc is None:
+            return None
+        return _doc_to_record(doc)
+
+    def get_by_id(self, user_id: str) -> UserOut | None:
+        collection = get_portal_users_collection(self._settings)
+        try:
+            doc = collection.find_one({"id": user_id})
+        except PyMongoError:
+            logger.exception("Mongo get_by_id failed")
+            raise
+        if doc is None:
+            return None
+        record = _doc_to_record(doc)
+        return UserOut.model_validate(record.model_dump(by_alias=True))
+
+    def upsert(self, user: UserRecord) -> UserRecord:
+        collection = get_portal_users_collection(self._settings)
+        payload = user.model_dump(by_alias=True, mode="json")
+        # Normalize email storage to lowercase for stable login lookups.
+        payload["email"] = str(payload.get("email") or user.email).strip().lower()
+        try:
+            collection.replace_one({"id": user.id}, payload, upsert=True)
+        except PyMongoError:
+            logger.exception("Mongo upsert user failed")
+            raise
+        return user

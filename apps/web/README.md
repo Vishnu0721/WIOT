@@ -1,35 +1,23 @@
-# wIoT Web Portal (Part 1)
+# wIoT Web Portal
 
-Responsive React portal for device monitoring.
+Responsive React portal for fleet monitoring, alerts, CEP rules, and device commands.
 
-| Phase | Status |
-|-------|--------|
-| A — Foundation | Complete |
-| B — Core screens | Complete |
-| C — Harden | Complete |
+Works with **mock services** by default, or live API when `VITE_USE_API=true` (see `.env.example`).
 
 ## Run locally
 
 ```bash
 npm install
+# copy .env.example → .env and set VITE_USE_API=true for live API
 npm run dev
 ```
 
-Then open `http://localhost:5173`.
+Open `http://127.0.0.1:5173` (prefer `127.0.0.1` over `localhost` with the Vite API proxy).
 
 ## Demo accounts
 
 - Admin: `admin@wiot.app` / `wiot-demo`
 - Viewer: `viewer@wiot.app` / `wiot-demo`
-
-## Phase C checklist
-
-1. Skeleton loaders appear briefly on refresh
-2. Mobile: hamburger, Escape closes nav, user name visible, device cards
-3. Invalid login shows a clear error
-4. Unknown URL shows Page not found
-5. Device detail chart loads without blocking the whole page
-6. `npm run smoke` passes
 
 ## Commands
 
@@ -48,11 +36,16 @@ Then open `http://localhost:5173`.
 src/
   app/           # providers, shell, routing guards
   domain/        # pure types + helpers
-  services/      # interfaces + mock implementations
-  features/      # domain UI (devices, alerts, settings)
+  services/      # interfaces + mock / HTTP implementations
+  features/      # domain UI (devices, alerts, settings, commands)
   pages/         # route screens (lazy-loaded)
   shared/        # hooks, formatters, reusable UI
   styles/        # light theme tokens + layout + portal
 scripts/
-  smoke.ts       # Phase C reliability checks
+  smoke.ts       # reliability checks (mock path)
 ```
+
+## Notes
+
+- Assistant page is **data-backed** fleet Q&A (devices/alerts), not a generative LLM.
+- Live fleet data requires `services/api` + Atlas (`MONGODB_URI`). See repo-root `docs/STABILITY.md`.

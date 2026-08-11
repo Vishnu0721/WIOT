@@ -227,6 +227,12 @@ class TelemetryBatchIn(ApiModel):
 class CommandCreateIn(BaseModel):
     type: CommandType
     note: str | None = None
+    # Required when type=ota — maps to agent ota_update fields.
+    ota_version: str | None = Field(default=None, alias="otaVersion", max_length=32)
+    ota_url: str | None = Field(default=None, alias="otaUrl", max_length=2048)
+    ota_sha256: str | None = Field(default=None, alias="otaSha256", max_length=64)
+
+    model_config = ConfigDict(populate_by_name=True)
 
 
 class AssistantChatIn(BaseModel):

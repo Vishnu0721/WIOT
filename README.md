@@ -6,21 +6,37 @@ Centralized device monitoring and remote management platform. Planned domain: [w
 
 | Path | Purpose |
 |------|---------|
-| `apps/web` | Part 1 — Unified Web Portal (React) |
-| `services/api` | Part 2 Phase 1 — FastAPI (in-memory) |
-| `services/realtime` | Part 2 Phase 3 — Socket.IO gateway |
+| `apps/web` | Unified Web Portal (React) |
+| `services/api` | Portal API — JWT auth, Atlas fleet reads, alerts/CEP, Restart → agent webhook |
+| `services/realtime` | Socket.IO gateway (API notify → browsers) |
+| `osagent` branch | OS agent + agent backend (writes Atlas telemetry / registers `webhook_url`) |
 
-## Part 1 status
+## How the pieces connect
 
-**Phase A / B / C** — portal complete (mock data)
+```text
+OS agent → osagent backend → MongoDB Atlas (telemetry, devices, …)
+Portal    → services/api   → reads same Atlas; Restart / OTA / RDP POST to agent webhook
+```
 
-## Part 2 status
+Live fleet data comes from **Atlas**. Portal `POST /api/v1/telemetry/batch` is a **demo/smoke** path (in-memory), not production agent ingest. See `services/api/docs/AGENT_API_CONTRACT.md`.
 
-**Phase 1** — FastAPI foundation complete  
-**Phase 2** — MongoDB Atlas device reads + Phase P1 threshold alerts (`wiot.alerts`) when URI is set  
-**Phase 3** — Realtime complete (API notify → Socket.IO)  
-**Phase 4** — Portal HTTP wiring (`VITE_USE_API=true`) + live Socket.IO (`VITE_REALTIME_URL`)  
-**Stability pass** — see `docs/STABILITY.md`
+## Status
+
+| Area | State |
+|------|--------|
+| Portal UI + HTTP (`VITE_USE_API=true`) | Done |
+| Atlas device / metrics / apps reads | Done |
+| Threshold alerts + CEP API | Done |
+| Realtime Socket.IO | Done |
+| Restart webhook delivery + `portal_commands` history | Done |
+| Durable users (`portal_users`) | Done when Mongo is set |
+| CEP rules UI + durable streaks | Done |
+| OTA / RDP portal delivery | Done (OTA needs agent host allow-list; RDP needs agent `rdp_reset`) |
+| Docs / copy polish | Done |
+| Generative LLM assistant | Out of scope (data-backed Q&A only) |
+| OS agent always sends `device_name` | Teammate action — verify with diagnostics |
+
+**Stability:** `docs/STABILITY.md`
 
 ### Show Atlas devices in the portal
 
@@ -28,6 +44,7 @@ Centralized device monitoring and remote management platform. Planned domain: [w
 2. Start API: `.\scripts\start-api.ps1` (or `uvicorn` from `services/api`).
 3. Portal: `cd apps/web` → ensure `.env` has `VITE_USE_API=true` → `npm run dev`.
 4. Login: `admin@wiot.app` / `wiot-demo` — Devices/Dashboard load latest agent telemetry from Atlas.
+5. Optional: `python services/api/scripts/diagnose_fleet.py` — check `device_name` / webhook notes.
 
 ### Stable local runners
 
@@ -45,7 +62,7 @@ npm install
 npm run dev
 ```
 
-Open the printed local URL (usually `http://localhost:5173`).
+Open the printed local URL (usually `http://localhost:5173`). Prefer `http://127.0.0.1:5173` if using the Vite proxy.
 
 ### Demo login
 

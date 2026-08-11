@@ -55,7 +55,7 @@ export function AssistantPage() {
       id: 'welcome',
       role: 'assistant',
       text:
-        'Ask about your fleet. I use live device and alert data — not a generative model yet.',
+        'Ask about your fleet. I answer from live device and alert data only — not a generative LLM (out of scope until a provider is chosen).',
       intent: 'welcome',
     },
   ])
@@ -116,7 +116,7 @@ export function AssistantPage() {
     <div className="assistant-page">
       <PageHeader
         title="Assistant"
-        description="Data-backed fleet Q&A from devices and alerts. LLM provider can replace the server later."
+        description="Data-backed fleet Q&A from devices and alerts. Not a generative LLM — that stays out of scope until a provider is chosen."
       />
 
       <div className="assistant-suggestions" role="group" aria-label="Suggested questions">

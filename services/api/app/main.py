@@ -68,9 +68,10 @@ def create_app() -> FastAPI:
         version="0.1.0",
         description=(
             "wIoT API — JWT auth, device inventory, telemetry, CEP v1 rules, "
-            "and a data-backed fleet assistant. Devices, threshold alerts, and CEP "
-            "rules use MongoDB Atlas when WIOT_MONGODB_URI / MONGODB_URI is set; "
-            "auth/users remain in-memory for local demo."
+            "and a data-backed fleet assistant. Devices, alerts, CEP rules, "
+            "portal_commands, and portal_users use MongoDB Atlas when "
+            "WIOT_MONGODB_URI / MONGODB_URI is set; without Mongo, auth and "
+            "fleet fall back to in-memory demo seed."
         ),
         lifespan=lifespan,
     )

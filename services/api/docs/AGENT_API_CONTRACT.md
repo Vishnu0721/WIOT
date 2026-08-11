@@ -2,9 +2,27 @@
 
 For the teammate building the OS agent. Portal JWT is **not** used by agents.
 
-## Auth (HTTP ingest to portal API)
+## Architecture (Phase 2 — dual backend)
 
-All agent write endpoints require:
+```text
+OS agent ──HTTP──► osagent backend ──write──► MongoDB Atlas
+                                              (telemetry, devices, …)
+Portal web ──JWT──► services/api ──read──────► same Atlas
+                         │
+                         └── Restart ──POST──► agent webhook_url/command
+```
+
+| Path | Role |
+|------|------|
+| **osagent backend** | Live agent ingest + device register (`webhook_url`) |
+| **`services/api` (this repo, `main`)** | Portal auth, fleet reads, alerts/CEP, Restart delivery, `portal_commands` |
+| **`POST /api/v1/telemetry/batch`** | Demo / smoke ingest into **memory only** — not the Atlas write path agents use in production |
+
+Shared truth for the fleet UI is **Atlas**, not a single HTTP ingest API.
+
+## Auth (HTTP ingest to portal API — demo path only)
+
+All **portal** agent write endpoints require:
 
 ```http
 X-API-Key: wiot-agent-dev-key
@@ -12,7 +30,9 @@ X-API-Key: wiot-agent-dev-key
 
 (Configurable via `WIOT_AGENT_API_KEY`.)
 
-## Ingest telemetry (portal API)
+Production OS agents authenticate to the **osagent** backend (device token), not this header.
+
+## Ingest telemetry (portal API — demo / smoke)
 
 `POST /api/v1/telemetry/batch`
 
@@ -43,6 +63,7 @@ X-API-Key: wiot-agent-dev-key
 
 - New device: `hostname`, `platform`, and `vitals` are required.
 - `batchId` makes retries safe (duplicate batches are ignored).
+- This path does **not** write Atlas. Live fleet rows come from documents the OS agent (via osagent backend) already stored in `telemetry`.
 
 ## Atlas documents the portal reads (required naming — D)
 
@@ -57,6 +78,8 @@ The portal fleet view reads MongoDB collection `telemetry` (DB `wiot` by default
 | `device_id` | Recommended | Stable technical id (`WIOT-<uuid>`). Keep forever per install. |
 
 **Do not** send only `device_id`. Without `device_name`, the portal shows **Unnamed device** and treats each UUID as a separate row.
+
+**Teammate action (Phase 2.2):** OS agent collector should always set `device_name` to the machine hostname (same value as `hostname` is fine).
 
 Example (recommended):
 
@@ -106,15 +129,46 @@ Portal/admin:
 
 `POST /api/v1/devices/{deviceId}/commands`
 
+### Restart
+
 ```json
 { "type": "restart" }
 ```
 
-| Portal `type` | Delivered to agent? | Notes |
-|---------------|---------------------|-------|
-| `restart` | **Yes** | POSTs to the agent `webhook_url` → `/command` with `{ "command": "restart", "device_id": "<WIOT-…>" }` |
-| `ota` | No | Agent needs `ota_update` + version/url/sha256; portal does not collect these yet |
-| `rdp_reset` | No | Not in the OS agent allow-list |
+Delivered as `{ "command": "restart", "device_id": "<WIOT-…>" }`.
+
+### OTA update
+
+```json
+{
+  "type": "ota",
+  "otaVersion": "1.2.3",
+  "otaUrl": "https://updates.example.com/pkg.zip",
+  "otaSha256": "<64-char-hex>"
+}
+```
+
+Delivered as agent `ota_update` with `version` / `url` / `sha256`.
+
+Requirements:
+
+1. HTTPS package URL
+2. Version shape `x.y.z`
+3. 64-char hex sha256
+4. Package host must be in the **agent** `ALLOWED_OTA_HOSTS` set
+5. Optional portal pre-check: `WIOT_OTA_ALLOWED_HOSTS` (comma-separated); if set, host must match before delivery
+
+Agent OTA remains **stage-only** (does not auto-install) per osagent guardrails.
+
+### RDP reset (Windows)
+
+```json
+{ "type": "rdp_reset" }
+```
+
+Delivered as `{ "command": "rdp_reset", "device_id": "<WIOT-…>" }`.
+
+**Teammate action required:** add `rdp_reset` to the OS agent `ALLOWED_COMMANDS` / validators and implement a safe Windows RDP listener reset. Until then the agent returns 403 and the portal shows that rejection.
 
 ### Live delivery requirements
 
@@ -127,9 +181,19 @@ On success the command status becomes `sent`. On unreachable agent / missing reg
 
 Memory mode (no Mongo): command stays `queued` locally only.
 
+### Phase 0 verify (before blaming the UI)
+
+1. `GET /api/v1/diagnostics/fleet` (admin JWT) — notes should show registry rows with `webhook_url`.
+2. From the **API host**, `POST` to `{webhook_url}/command` must be reachable (not a remote-unreachable agent `localhost` unless API runs on that same PC).
+3. Align tokens: agent `WEBHOOK_AUTH_TOKEN` ↔ portal `WIOT_WEBHOOK_AUTH_TOKEN` (see `services/api/.env.example`).
+4. Agents should send stable **`device_name`** on every telemetry upload (see Required naming above).
+
 ## Storage note
 
-- Portal JWT auth/users remain in-memory for local demo.
+- With Mongo configured, portal users live in **`portal_users`** (demo admin/viewer seeded once when empty; never overwrite existing rows).
+- Without Mongo, JWT auth/users remain the in-memory demo seed for local smoke.
+- Keep `WIOT_SECRET_KEY` the same on API and realtime services.
 - Fleet inventory/alerts read MongoDB Atlas when `MONGODB_URI` / `WIOT_MONGODB_URI` is set.
 - Device webhook targets are read from the Mongo `devices` collection (same registry the OS agent backend writes on register).
 - `POST /api/v1/telemetry/batch` still uses in-memory storage in this API unless a later phase wires it to Atlas.
+- Portal command history is stored in Mongo collection **`portal_commands`** (Option A — not the osagent `commands` collection). Memory mode still keeps commands in-process only.

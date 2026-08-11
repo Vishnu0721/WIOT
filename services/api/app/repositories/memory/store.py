@@ -65,6 +65,11 @@ class MemoryUserRepository(IUserRepository):
                 return None
             return UserOut.model_validate(user.model_dump(by_alias=True))
 
+    def upsert(self, user: UserRecord) -> UserRecord:
+        with _STORE_LOCK:
+            self._users[user.id] = user
+            return user
+
 
 class MemoryDeviceRepository(IDeviceRepository):
     def __init__(self) -> None:

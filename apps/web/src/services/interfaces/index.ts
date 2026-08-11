@@ -2,17 +2,20 @@ import type {
   Alert,
   AssistantChatReply,
   AuthSession,
+  CepRule,
+  CepRuleCreateInput,
+  CepRulePatchInput,
   Device,
   DeviceCommand,
-  CommandType,
   LoginCredentials,
   MetricSample,
+  QueueCommandInput,
   RunningApp,
   ServiceResponse,
   User,
 } from '@/domain/types'
 
-/** Authentication contract — mock today, real API later. */
+/** Authentication contract — HTTP when VITE_USE_API=true, mock otherwise. */
 export interface IAuthService {
   login(credentials: LoginCredentials): Promise<ServiceResponse<AuthSession>>
   logout(): Promise<ServiceResponse<void>>
@@ -36,8 +39,7 @@ export interface IDeviceService {
   listCommands(deviceId: string): Promise<ServiceResponse<DeviceCommand[]>>
   queueCommand(
     deviceId: string,
-    type: CommandType,
-    note?: string,
+    input: QueueCommandInput,
   ): Promise<ServiceResponse<DeviceCommand>>
 }
 
@@ -47,9 +49,19 @@ export interface IAlertService {
   acknowledgeAlert(alertId: string): Promise<ServiceResponse<Alert>>
 }
 
-/** Org user management contract (single-org Phase 1). */
+/** Org user directory (list-only; invite/password UI not in scope yet). */
 export interface IUserService {
   listUsers(): Promise<ServiceResponse<User[]>>
+}
+
+/** CEP threshold rules (admin). */
+export interface ICepService {
+  listRules(): Promise<ServiceResponse<CepRule[]>>
+  createRule(input: CepRuleCreateInput): Promise<ServiceResponse<CepRule>>
+  patchRule(
+    ruleId: string,
+    input: CepRulePatchInput,
+  ): Promise<ServiceResponse<CepRule>>
 }
 
 /**
@@ -66,5 +78,6 @@ export interface AppServices {
   devices: IDeviceService
   alerts: IAlertService
   users: IUserService
+  cep: ICepService
   assistant: IAssistantService
 }

@@ -39,9 +39,14 @@ class Settings(BaseSettings):
     mongodb_collection: str = "telemetry"
     mongodb_alerts_collection: str = "alerts"
     mongodb_cep_rules_collection: str = "cep_rules"
+    mongodb_cep_streaks_collection: str = "cep_streaks"
     mongodb_devices_collection: str = "devices"
+    mongodb_portal_commands_collection: str = "portal_commands"
+    mongodb_portal_users_collection: str = "portal_users"
     webhook_auth_token: str = ""
     agent_webhook_timeout_seconds: float = Field(default=20.0, ge=2.0, le=60.0)
+    # Optional portal-side OTA host allow-list (comma-separated). Empty = defer to agent.
+    ota_allowed_hosts: str = ""
     local_cache_enabled: bool = True
     local_cache_dir: str = ""
     alert_evaluator_enabled: bool = True
@@ -91,12 +96,26 @@ class Settings(BaseSettings):
         return (self.mongodb_cep_rules_collection or "cep_rules").strip()
 
     @property
+    def resolved_mongodb_cep_streaks_collection(self) -> str:
+        return (self.mongodb_cep_streaks_collection or "cep_streaks").strip()
+
+    @property
     def resolved_mongodb_devices_collection(self) -> str:
         return (
             self.mongodb_devices_collection
             or os.getenv("DEVICES_COLLECTION")
             or "devices"
         ).strip()
+
+    @property
+    def resolved_mongodb_portal_commands_collection(self) -> str:
+        """Portal-owned command history — not the osagent `commands` collection."""
+        return (self.mongodb_portal_commands_collection or "portal_commands").strip()
+
+    @property
+    def resolved_mongodb_portal_users_collection(self) -> str:
+        """Portal-owned durable users — seed demo accounts once when empty."""
+        return (self.mongodb_portal_users_collection or "portal_users").strip()
 
     @property
     def resolved_webhook_auth_token(self) -> str:
@@ -106,6 +125,16 @@ class Settings(BaseSettings):
             or os.getenv("WEBHOOK_AUTH_TOKEN")
             or ""
         ).strip()
+
+    @property
+    def resolved_ota_allowed_hosts(self) -> set[str]:
+        """Optional portal pre-check hosts for OTA package URLs (lowercase)."""
+        raw = self.ota_allowed_hosts or os.getenv("OTA_ALLOWED_HOSTS") or ""
+        return {
+            part.strip().lower()
+            for part in raw.split(",")
+            if part.strip()
+        }
 
 
 @lru_cache

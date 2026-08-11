@@ -5,6 +5,7 @@
 - Memory store is safe under concurrent requests
 - Consistent error envelopes
 - Predictable local startup (port checks)
+- Command delivery fails clearly when the agent webhook is missing/unreachable
 
 ## Hardening applied
 - API `.env` resolved from package root (not process cwd)
@@ -16,13 +17,65 @@
 - Realtime validates notify payloads (single or `events[]`)
 - Socket.IO ping/timeouts + graceful shutdown
 - Start scripts refuse busy ports instead of silent bind failures
+- Command delivery: Restart / OTA / RDP POST to registered `devices.webhook_url`
+- Fleet diagnostics notes include webhook registry readiness (`devices` collection)
+- Durable `portal_users`, `portal_commands`, `cep_streaks` when Mongo is configured
 
 ## Stable run order
 1. `.\scripts\start-api.ps1`
 2. `.\scripts\start-realtime.ps1`
-3. Portal: `cd apps\web; npm run dev`
+3. Portal: `cd apps\web; npm run dev` (with `VITE_USE_API=true`)
 4. Verify: `.\scripts\smoke-all.ps1`
+5. Optional: `GET /api/v1/diagnostics/fleet` (admin) — check webhook_url / `device_name` notes
+
+## Restart delivery checklist
+1. `MONGODB_URI` / `WIOT_MONGODB_URI` set on the API
+2. Mongo `devices` row has non-empty `webhook_url` for the target agent
+3. Agent webhook listener is running and **reachable from the API host**
+4. If the agent sets `WEBHOOK_AUTH_TOKEN`, set the same value as `WIOT_WEBHOOK_AUTH_TOKEN` (or root `WEBHOOK_AUTH_TOKEN`)
+5. Portal login as admin → device page → **Send command**
 
 ## Still temporary (by design)
-- Memory storage resets on API restart (Mongo = Phase 2)
-- Portal still uses mock services (wiring = Phase 4)
+- Portal `POST /api/v1/telemetry/batch` is not the Atlas write path (agents use osagent ingest)
+- No user invite / password-change UI yet (demo accounts only; durable in Mongo when configured)
+- Assistant is **data-backed** fleet Q&A — not a generative LLM (out of scope until a provider is chosen)
+- OTA succeeds only when the agent allow-lists the package host; RDP succeeds only when the agent allow-lists `rdp_reset`
+
+## Phase map (portal track)
+
+| Phase | Topic | Status |
+|-------|--------|--------|
+| 0 | Restart ops readiness + recent commands | Done |
+| 1 | `portal_commands` history | Done |
+| 2 | Dual-backend identity / docs | Done |
+| 3 | Durable `portal_users` | Done |
+| 4 | CEP UI + `cep_streaks` | Done |
+| 5 | OTA / RDP portal delivery | Done |
+| 6 | Docs / copy polish | Done |
+
+## Auth durability (Phase 3)
+- With Mongo configured, users live in **`portal_users`** (seeded once with admin/viewer when empty)
+- Without Mongo, users stay in the in-memory demo seed (reset on API restart)
+- Keep **`WIOT_SECRET_KEY` identical** on API and realtime — changing it invalidates all JWTs / Socket.IO sessions
+- Demo password remains `wiot-demo` for seeded accounts only; existing Mongo rows are never overwritten by seed
+
+## Command history (Phase 1)
+- With Mongo configured, commands are stored in `portal_commands` (portal-owned; separate from osagent `commands`)
+- Memory mode still keeps commands in-process only
+- Device page **Recent commands** reads `GET /api/v1/devices/{id}/commands`
+
+## Identity / dual backend (Phase 2)
+- Live telemetry is written by the **osagent** stack to Atlas; this API **reads** the same DB
+- Agents must send **`device_name`** (hostname) on every upload — UUID-only docs show as Unnamed device
+- Verify: `python services/api/scripts/diagnose_fleet.py` or `GET /api/v1/diagnostics/fleet`
+- Do **not** treat portal `POST /telemetry/batch` as production ingest (memory-only demo)
+
+## CEP UI + durable streaks (Phase 4)
+- Admins manage rules under Settings → CEP alert rules (`/api/v1/cep/rules`)
+- Consecutive-eval counters persist in Mongo `cep_streaks` (survives API restart; memory fallback on write errors)
+- Supported metrics remain CPU %, memory %, offline seconds only
+
+## Commands OTA / RDP (Phase 5)
+- OTA: portal collects version / HTTPS URL / sha256 → agent `ota_update` (agent `ALLOWED_OTA_HOSTS` still required)
+- Optional portal pre-check: `WIOT_OTA_ALLOWED_HOSTS`
+- RDP: portal sends `rdp_reset` on Windows devices; agent must allow-list/implement that command or delivery fails clearly

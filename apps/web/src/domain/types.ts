@@ -41,6 +41,57 @@ export const AlertSeverity = {
 
 export type AlertSeverity = (typeof AlertSeverity)[keyof typeof AlertSeverity]
 
+export const CepMetric = {
+  CpuPercent: 'cpu_percent',
+  MemoryPercent: 'memory_percent',
+  OfflineSeconds: 'offline_seconds',
+} as const
+
+export type CepMetric = (typeof CepMetric)[keyof typeof CepMetric]
+
+export const CepOperator = {
+  Gt: 'gt',
+  Gte: 'gte',
+  Lt: 'lt',
+  Lte: 'lte',
+  Eq: 'eq',
+} as const
+
+export type CepOperator = (typeof CepOperator)[keyof typeof CepOperator]
+
+export interface CepRule {
+  id: string
+  name: string
+  metric: CepMetric
+  operator: CepOperator
+  threshold: number
+  severity: AlertSeverity
+  enabled: boolean
+  consecutiveEvals: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface CepRuleCreateInput {
+  name: string
+  metric: CepMetric
+  operator?: CepOperator
+  threshold: number
+  severity?: AlertSeverity
+  enabled?: boolean
+  consecutiveEvals?: number
+}
+
+export interface CepRulePatchInput {
+  name?: string
+  metric?: CepMetric
+  operator?: CepOperator
+  threshold?: number
+  severity?: AlertSeverity
+  enabled?: boolean
+  consecutiveEvals?: number
+}
+
 export interface User {
   id: string
   email: string
@@ -116,6 +167,14 @@ export interface DeviceCommand {
   requestedBy: string
   createdAt: string
   note?: string | null
+}
+
+export interface QueueCommandInput {
+  type: CommandType
+  note?: string
+  otaVersion?: string
+  otaUrl?: string
+  otaSha256?: string
 }
 
 export interface Alert {

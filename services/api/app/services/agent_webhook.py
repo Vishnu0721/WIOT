@@ -3,18 +3,20 @@
 Matches the osagent contract:
   POST {webhook_url}/command
   Header: X-Auth-Token (optional if agent has WEBHOOK_AUTH_TOKEN unset)
-  Body: { "command": "restart", "device_id": "<WIOT-…>" }
-
-Only commands the agent allow-list accepts without extra package metadata
-are delivered here. Portal `ota` / `rdp_reset` are rejected upstream until
-those payloads exist.
+  Body:
+    restart:    { "command": "restart", "device_id": "…" }
+    ota:        { "command": "ota_update", "device_id": "…", "version", "url", "sha256" }
+    rdp_reset:  { "command": "rdp_reset", "device_id": "…" }
+                (agent must allow-list rdp_reset — may 403 until teammate ships it)
 """
 
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 from pymongo.errors import PyMongoError
@@ -30,11 +32,21 @@ from app.schemas import CommandType
 
 logger = logging.getLogger("wiot.api.agent_webhook")
 
+_OTA_VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
+_OTA_SHA256_RE = re.compile(r"^[a-fA-F0-9]{64}$")
+
 
 @dataclass(frozen=True)
 class AgentWebhookTarget:
     agent_device_id: str
     webhook_url: str
+
+
+@dataclass(frozen=True)
+class OtaPackage:
+    version: str
+    url: str
+    sha256: str
 
 
 @dataclass(frozen=True)
@@ -45,16 +57,46 @@ class AgentDeliveryResult:
     agent_body: dict[str, Any] | None = None
 
 
-def _portal_type_to_agent_command(command_type: CommandType) -> str | None:
-    """Map portal command enums to agent allow-list names.
+def validate_ota_package(
+    *,
+    version: str | None,
+    url: str | None,
+    sha256: str | None,
+    settings: Settings | None = None,
+) -> OtaPackage:
+    """Validate OTA fields against the OS agent ota_update contract."""
+    cfg = settings or get_settings()
+    ver = (version or "").strip()
+    package_url = (url or "").strip()
+    digest = (sha256 or "").strip().lower()
 
-    Returns None when the portal type cannot be delivered with the current
-    agent contract (missing fields or not allow-listed).
-    """
+    if not _OTA_VERSION_RE.match(ver):
+        raise ValueError("OTA version must look like 1.2.3")
+    if not package_url:
+        raise ValueError("OTA url is required")
+    parsed = urlparse(package_url)
+    if parsed.scheme != "https":
+        raise ValueError("OTA packages must be served over HTTPS")
+    if not parsed.hostname:
+        raise ValueError("OTA url has no host")
+    allowed = cfg.resolved_ota_allowed_hosts
+    if allowed and parsed.hostname.lower() not in allowed:
+        raise ValueError(
+            f"OTA host '{parsed.hostname}' is not in WIOT_OTA_ALLOWED_HOSTS"
+        )
+    if not _OTA_SHA256_RE.match(digest):
+        raise ValueError("OTA sha256 must be a 64-character hex digest")
+
+    return OtaPackage(version=ver, url=package_url, sha256=digest)
+
+
+def _portal_type_to_agent_command(command_type: CommandType) -> str | None:
     if command_type == CommandType.RESTART:
         return "restart"
-    # ota_update requires version + https url + sha256 + allowlisted host.
-    # rdp_reset is not in the agent ALLOWED_COMMANDS set.
+    if command_type == CommandType.OTA:
+        return "ota_update"
+    if command_type == CommandType.RDP_RESET:
+        return "rdp_reset"
     return None
 
 
@@ -119,6 +161,7 @@ def deliver_command_to_agent(
     portal_device_id: str,
     command_type: CommandType,
     settings: Settings | None = None,
+    ota: OtaPackage | None = None,
 ) -> AgentDeliveryResult:
     """POST the command to the registered agent webhook listener."""
     cfg = settings or get_settings()
@@ -131,6 +174,13 @@ def deliver_command_to_agent(
                 f'Command type "{command_type.value}" cannot be delivered to the '
                 "OS agent with the current allow-list/payload contract."
             ),
+        )
+
+    if command_type == CommandType.OTA and ota is None:
+        return AgentDeliveryResult(
+            ok=False,
+            status_code=None,
+            message="OTA delivery requires version, https url, and sha256.",
         )
 
     target = resolve_agent_webhook_target(portal_device_id, cfg)
@@ -151,10 +201,18 @@ def deliver_command_to_agent(
     if token:
         headers["X-Auth-Token"] = token
 
-    payload = {
+    payload: dict[str, Any] = {
         "command": agent_command,
         "device_id": target.agent_device_id,
     }
+    if command_type == CommandType.OTA and ota is not None:
+        payload.update(
+            {
+                "version": ota.version,
+                "url": ota.url,
+                "sha256": ota.sha256,
+            }
+        )
 
     try:
         with httpx.Client(timeout=cfg.agent_webhook_timeout_seconds) as client:
@@ -181,6 +239,11 @@ def deliver_command_to_agent(
             if detail
             else f"Agent rejected command (HTTP {response.status_code})."
         )
+        if command_type == CommandType.RDP_RESET and response.status_code == 403:
+            message = (
+                f"{message} — OS agent must allow-list command "
+                "'rdp_reset' before Reset RDP can succeed."
+            )
         return AgentDeliveryResult(
             ok=False,
             status_code=response.status_code,

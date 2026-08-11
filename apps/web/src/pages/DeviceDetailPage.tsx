@@ -151,7 +151,7 @@ export function DeviceDetailPage() {
               <div className="panel__header">
                 <div>
                   <h2 className="panel__title">Metric history</h2>
-                  <p className="panel__subtitle">Last 6 hours (mock series).</p>
+                  <p className="panel__subtitle">Last 6 hours from fleet telemetry.</p>
                 </div>
               </div>
               <AsyncBoundary

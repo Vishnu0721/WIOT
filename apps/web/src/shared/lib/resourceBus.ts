@@ -1,6 +1,6 @@
 /** Lightweight pub/sub so realtime events can refresh async resources. */
 
-export type ResourceKey = 'devices' | 'device' | 'alerts' | 'users'
+export type ResourceKey = 'devices' | 'device' | 'alerts' | 'users' | 'cep'
 
 type Listener = () => void
 

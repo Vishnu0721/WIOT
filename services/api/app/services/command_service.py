@@ -1,11 +1,14 @@
 from datetime import datetime, timezone
 from uuid import uuid4
 
+from pymongo.errors import PyMongoError
+
 from app.config import get_settings
 from app.errors import AppError
 from app.realtime.publisher import RealtimePublisher, get_realtime_publisher
-from app.repositories.interfaces import UnitOfWork
-from app.repositories.mongo.client import is_mongo_configured
+from app.repositories.interfaces import ICommandRepository, UnitOfWork
+from app.repositories.mongo.client import explain_mongo_error, is_mongo_configured
+from app.repositories.mongo.commands import MongoCommandRepository
 from app.schemas import (
     CommandCreateIn,
     CommandOut,
@@ -15,7 +18,11 @@ from app.schemas import (
     DevicePlatform,
     UserOut,
 )
-from app.services.agent_webhook import deliver_command_to_agent
+from app.services.agent_webhook import (
+    OtaPackage,
+    deliver_command_to_agent,
+    validate_ota_package,
+)
 from app.services.device_service import DeviceService
 
 
@@ -31,6 +38,14 @@ class CommandService:
         self._publisher = publisher or get_realtime_publisher()
         self._settings = get_settings()
 
+    def _use_mongo(self) -> bool:
+        return is_mongo_configured(self._settings)
+
+    def _commands(self) -> ICommandRepository:
+        if self._use_mongo():
+            return MongoCommandRepository(self._settings)
+        return self._uow.commands
+
     def _require_device(self, device_id: str) -> DeviceOut:
         # Resolve via DeviceService so Atlas inventory devices work, not only
         # the in-memory demo seed.
@@ -43,44 +58,89 @@ class CommandService:
             payload={"command": command.model_dump(by_alias=True, mode="json")},
         )
 
-    def _assert_deliverable(self, payload: CommandCreateIn, device: DeviceOut) -> None:
-        if (
-            payload.type == CommandType.RDP_RESET
-            and device.platform != DevicePlatform.WINDOWS
-        ):
+    def _persist(self, command: CommandOut) -> CommandOut:
+        try:
+            return self._commands().save(command)
+        except PyMongoError as exc:
+            raise AppError(
+                "MONGO_UNAVAILABLE",
+                f"Could not persist command: {explain_mongo_error(exc)}",
+                status_code=503,
+            ) from exc
+
+    def _resolve_ota(self, payload: CommandCreateIn) -> OtaPackage | None:
+        if payload.type != CommandType.OTA:
+            return None
+        try:
+            return validate_ota_package(
+                version=payload.ota_version,
+                url=payload.ota_url,
+                sha256=payload.ota_sha256,
+                settings=self._settings,
+            )
+        except ValueError as exc:
             raise AppError(
                 "COMMAND_UNSUPPORTED",
-                "RDP reset is only available for Windows devices.",
+                str(exc),
                 status_code=400,
-            )
+            ) from exc
+
+    def _assert_deliverable(
+        self,
+        payload: CommandCreateIn,
+        device: DeviceOut,
+        *,
+        ota: OtaPackage | None,
+    ) -> None:
+        if payload.type == CommandType.RESTART:
+            return
 
         if payload.type == CommandType.OTA:
-            raise AppError(
-                "COMMAND_UNSUPPORTED",
-                (
-                    "OTA cannot be delivered yet: the OS agent requires "
-                    "version + HTTPS package URL + sha256, and an allow-listed "
-                    "update host. The portal does not collect those fields yet."
-                ),
-                status_code=400,
-            )
+            if ota is None:
+                raise AppError(
+                    "COMMAND_UNSUPPORTED",
+                    "OTA requires otaVersion, otaUrl (https), and otaSha256.",
+                    status_code=400,
+                )
+            return
 
         if payload.type == CommandType.RDP_RESET:
-            raise AppError(
-                "COMMAND_UNSUPPORTED",
-                (
-                    "RDP reset is not in the OS agent command allow-list "
-                    "(restart/shutdown/execute_shell/start_process/stop_process/ota_update)."
-                ),
-                status_code=400,
-            )
+            if device.platform != DevicePlatform.WINDOWS:
+                raise AppError(
+                    "COMMAND_UNSUPPORTED",
+                    "RDP reset is only available for Windows devices.",
+                    status_code=400,
+                )
+            return
 
-        if payload.type != CommandType.RESTART:
-            raise AppError(
-                "COMMAND_UNSUPPORTED",
-                f'Command type "{payload.type.value}" is not supported.',
-                status_code=400,
+        raise AppError(
+            "COMMAND_UNSUPPORTED",
+            f'Command type "{payload.type.value}" is not supported.',
+            status_code=400,
+        )
+
+    def _default_note(
+        self,
+        payload: CommandCreateIn,
+        *,
+        ota: OtaPackage | None,
+        memory_mode: bool,
+    ) -> str:
+        if payload.note:
+            return payload.note
+        if memory_mode:
+            return (
+                "Queued in memory mode. Configure MONGODB_URI and register "
+                "the OS agent webhook_url to deliver live."
             )
+        if payload.type == CommandType.OTA and ota is not None:
+            return f"Queued OTA {ota.version} — delivering to agent webhook…"
+        if payload.type == CommandType.RDP_RESET:
+            return (
+                "Queued RDP reset — delivering to agent webhook "
+                "(requires agent allow-list entry 'rdp_reset')…"
+            )
+        return "Queued — delivering to agent webhook…"
 
     def queue(
         self,
@@ -89,10 +149,11 @@ class CommandService:
         requested_by: UserOut,
     ) -> CommandOut:
         device = self._require_device(device_id)
-        self._assert_deliverable(payload, device)
+        ota = self._resolve_ota(payload)
+        self._assert_deliverable(payload, device, ota=ota)
 
-        # Memory/demo mode has no OS-agent registry — queue only.
-        if not is_mongo_configured(self._settings):
+        # Memory/demo mode has no OS-agent registry — queue only (in-memory).
+        if not self._use_mongo():
             command = CommandOut(
                 id=f"cmd-{uuid4().hex[:12]}",
                 deviceId=device_id,
@@ -100,11 +161,7 @@ class CommandService:
                 status=CommandStatus.QUEUED,
                 requestedBy=requested_by.id,
                 createdAt=datetime.now(timezone.utc),
-                note=payload.note
-                or (
-                    "Queued in memory mode. Configure MONGODB_URI and register "
-                    "the OS agent webhook_url to deliver live."
-                ),
+                note=self._default_note(payload, ota=ota, memory_mode=True),
             )
             saved = self._uow.commands.create(command)
             self._publish(device_id, saved)
@@ -117,15 +174,16 @@ class CommandService:
             status=CommandStatus.QUEUED,
             requestedBy=requested_by.id,
             createdAt=datetime.now(timezone.utc),
-            note=payload.note or "Queued — delivering to agent webhook…",
+            note=self._default_note(payload, ota=ota, memory_mode=False),
         )
-        saved = self._uow.commands.create(command)
+        saved = self._persist(command)
         self._publish(device_id, saved)
 
         delivery = deliver_command_to_agent(
             portal_device_id=device_id,
             command_type=payload.type,
             settings=self._settings,
+            ota=ota,
         )
 
         if not delivery.ok:
@@ -135,7 +193,7 @@ class CommandService:
                     "note": delivery.message,
                 }
             )
-            self._uow.commands.save(updated)
+            self._persist(updated)
             self._publish(device_id, updated)
             raise AppError(
                 "COMMAND_DELIVERY_FAILED",
@@ -149,10 +207,19 @@ class CommandService:
                 "note": delivery.message,
             }
         )
-        saved = self._uow.commands.save(updated)
+        saved = self._persist(updated)
         self._publish(device_id, saved)
         return saved
 
     def list_for_device(self, device_id: str) -> list[CommandOut]:
         self._require_device(device_id)
-        return self._uow.commands.list_for_device(device_id)
+        if not self._use_mongo():
+            return self._uow.commands.list_for_device(device_id)
+        try:
+            return self._commands().list_for_device(device_id)
+        except PyMongoError as exc:
+            raise AppError(
+                "MONGO_UNAVAILABLE",
+                f"Could not list commands: {explain_mongo_error(exc)}",
+                status_code=503,
+            ) from exc

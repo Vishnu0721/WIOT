@@ -1,8 +1,8 @@
 import type {
-  CommandType,
   Device,
   DeviceCommand,
   MetricSample,
+  QueueCommandInput,
   RunningApp,
   ServiceResponse,
 } from '@/domain/types'
@@ -155,14 +155,13 @@ export class HttpDeviceService implements IDeviceService {
 
   queueCommand(
     deviceId: string,
-    type: CommandType,
-    note?: string,
+    input: QueueCommandInput,
   ): Promise<ServiceResponse<DeviceCommand>> {
     return this.client.request<DeviceCommand>(
       `/api/v1/devices/${encodeDeviceId(deviceId)}/commands`,
       {
         method: 'POST',
-        body: JSON.stringify(note ? { type, note } : { type }),
+        body: JSON.stringify(input),
       },
     )
   }

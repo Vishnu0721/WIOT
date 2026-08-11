@@ -345,9 +345,21 @@ class MongoTelemetryReader:
             )
         if osagent_style_count:
             notes.append(
-                f"{osagent_style_count} document(s) use OS-agent fields "
-                "(device_id / cpu_percent / memory) without device_name — "
-                "portal now maps these via the P2 dual-schema contract."
+                f"{osagent_style_count} document(s) have device_id but no "
+                "device_name — portal maps them (dual-schema), but inventory "
+                "keys become UUIDs and the UI shows Unnamed device. "
+                "OS agent must set device_name (hostname) on every upload."
+            )
+            if portal_style_count == 0 and document_count > 0:
+                notes.append(
+                    "No documents include device_name yet — treat this as a "
+                    "blocker for a readable fleet list until the agent ships "
+                    "stable hostnames."
+                )
+        elif portal_style_count and document_count:
+            notes.append(
+                f"{portal_style_count} document(s) include device_name "
+                "(preferred inventory key)."
             )
         if no_identity:
             notes.append(

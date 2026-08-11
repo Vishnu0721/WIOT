@@ -1,16 +1,25 @@
-# wIoT API (Part 2 — Phase 1)
+# wIoT API (`services/api`)
 
-FastAPI foundation with **in-memory** storage, JWT auth, and agent ingest stubs.
+Portal FastAPI: JWT auth, Atlas fleet reads, alerts/CEP, Restart delivery to OS agent webhooks, and `portal_commands` history.
 
-MongoDB = Phase 2 · Realtime = Phase 3 · Portal wiring = Phase 4.
+## What this service owns vs the OS agent
 
-## SOLID layout
+| Concern | Owner |
+|---------|--------|
+| Live telemetry **write** to Atlas | **osagent** backend (separate branch) |
+| Device register (`webhook_url`) | **osagent** backend → Mongo `devices` |
+| Fleet **read**, alerts, CEP, portal commands | **this API** |
+| Demo ingest `POST /api/v1/telemetry/batch` | this API — **in-memory only** (smoke/demo) |
+
+Contract for the agent teammate: [`docs/AGENT_API_CONTRACT.md`](docs/AGENT_API_CONTRACT.md).
+
+## Layout
 
 ```
 app/
-  routers/        # HTTP adapters only
-  services/       # application use-cases
-  repositories/   # interfaces + memory impl (Mongo later)
+  routers/        # HTTP adapters
+  services/       # use-cases (devices, commands, alerts, diagnostics, …)
+  repositories/   # memory + mongo (telemetry reader, alerts, portal_commands)
   schemas/        # Pydantic contracts (camelCase aliases for portal)
   security/       # passwords + JWT
   deps.py         # composition / auth dependencies
@@ -19,16 +28,17 @@ app/
 ## Run
 
 ```powershell
-cd C:\Users\bv793\OneDrive\Documents\GitHub\WIOT\services\api
+cd services\api
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-copy .env.example .env   # if needed
-uvicorn app.main:app --reload --port 8000
+copy .env.example .env   # if needed; or use repo-root MONGODB_URI
+uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
 - API docs: http://127.0.0.1:8000/docs  
 - Health: http://127.0.0.1:8000/health  
+- Fleet diagnostics (admin): `GET /api/v1/diagnostics/fleet` or `python scripts/diagnose_fleet.py`
 
 ## Demo accounts
 
@@ -37,61 +47,50 @@ uvicorn app.main:app --reload --port 8000
 | `admin@wiot.app` | `wiot-demo` | admin |
 | `viewer@wiot.app` | `wiot-demo` | viewer |
 
-Agent key header: `X-API-Key: wiot-agent-dev-key`
+Portal demo agent key (batch ingest only): `X-API-Key: wiot-agent-dev-key`
 
-## Quick curl checks
+## Important env
 
-```powershell
-# Health
-curl http://127.0.0.1:8000/health
+See `.env.example`. Common keys:
 
-# Login
-curl -X POST http://127.0.0.1:8000/api/v1/auth/login -H "Content-Type: application/json" -d "{\"email\":\"admin@wiot.app\",\"password\":\"wiot-demo\"}"
+- `WIOT_MONGODB_URI` / root `MONGODB_URI` — Atlas reads + `portal_commands` + `portal_users` + webhook registry
+- `WIOT_WEBHOOK_AUTH_TOKEN` — must match agent `WEBHOOK_AUTH_TOKEN` when set
+- `WIOT_OTA_ALLOWED_HOSTS` — optional portal pre-check for OTA package hosts
+- `WIOT_SECRET_KEY` — **must match** realtime (JWT + Socket.IO); changing it logs everyone out
+- `WIOT_REALTIME_URL` / `WIOT_REALTIME_NOTIFY_KEY`
 
-# Devices (replace TOKEN)
-curl http://127.0.0.1:8000/api/v1/devices -H "Authorization: Bearer TOKEN"
-```
-
-## Endpoints (v1)
+## Endpoints (v1, selected)
 
 | Method | Path | Auth |
 |--------|------|------|
 | GET | `/health` | public |
 | POST | `/api/v1/auth/login` | public |
-| GET | `/api/v1/auth/me` | JWT |
-| POST | `/api/v1/auth/logout` | JWT |
 | GET | `/api/v1/devices` | JWT |
-| GET | `/api/v1/devices/{id}` | JWT |
+| GET/PATCH/DELETE | `/api/v1/devices/{id}` | JWT (mutate admin) |
 | GET | `/api/v1/devices/{id}/metrics` | JWT |
 | GET | `/api/v1/devices/{id}/apps` | JWT |
 | GET/POST | `/api/v1/devices/{id}/commands` | JWT (POST admin) |
-| POST | `/api/v1/telemetry/batch` | `X-API-Key` |
+| POST | `/api/v1/telemetry/batch` | `X-API-Key` (memory demo) |
 | GET | `/api/v1/alerts` | JWT |
 | POST | `/api/v1/alerts/{id}/acknowledge` | JWT admin |
+| GET/POST/PATCH | `/api/v1/cep/rules` | JWT admin |
+| GET | `/api/v1/diagnostics/fleet` | JWT admin |
 | GET | `/api/v1/users` | JWT admin |
 
 Response envelope: `{ "ok": true, "data": ... }` or `{ "ok": false, "error": { "code", "message" } }`.
-
-See `docs/AGENT_API_CONTRACT.md` for teammate agent integration notes.
 
 ## Smoke check
 
 With the API running on port 8000:
 
 ```powershell
-.\.venv\Scripts\python.exe scripts\smoke.py
+$env:PYTHONPATH='.'
+python scripts/smoke.py
+python scripts/diagnose_fleet.py
 ```
 
-## Realtime (Phase 3)
+## Assistant
 
-API notifies `services/realtime` after writes when:
+`POST`-backed chat is **data-backed** (devices/alerts intents). Generative LLM is out of scope until a provider is chosen; the service interface stays swappable.
 
-```
-WIOT_REALTIME_ENABLED=true
-WIOT_REALTIME_URL=http://127.0.0.1:8010
-WIOT_REALTIME_NOTIFY_KEY=wiot-realtime-notify-dev-key
-```
-
-If realtime is down, API writes still succeed (notify failures are logged only).
-
-Events published: `device.updated`, `telemetry.batch`, `alert.acknowledged`, `command.updated`.
+Stability notes: repo-root `docs/STABILITY.md`.

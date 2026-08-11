@@ -13,6 +13,7 @@ from app.config import Settings, get_settings
 from app.realtime.publisher import RealtimePublisher, get_realtime_publisher
 from app.repositories.mongo.alerts import MongoAlertRepository
 from app.repositories.mongo.cep_rules import MongoCepRuleRepository
+from app.repositories.mongo.cep_streaks import MongoCepStreakRepository
 from app.repositories.mongo.client import is_mongo_configured
 from app.repositories.mongo.reader import MongoTelemetryReader
 from app.schemas import (
@@ -95,8 +96,24 @@ class AlertEvaluator:
         self._devices = MongoTelemetryReader(self._settings)
         self._alerts = MongoAlertRepository(self._settings)
         self._rules = MongoCepRuleRepository(self._settings)
-        # (device_id, rule_id) -> consecutive matching evals in this process
-        self._streak: dict[tuple[str, str], int] = {}
+        self._streaks = MongoCepStreakRepository(self._settings)
+        # Process-local fallback if streak persistence fails mid-cycle.
+        self._streak_fallback: dict[tuple[str, str], int] = {}
+
+    def _read_streak(self, device_id: str, rule_id: str) -> int:
+        key = (device_id, rule_id)
+        try:
+            return self._streaks.get_streak(device_id, rule_id)
+        except PyMongoError:
+            return self._streak_fallback.get(key, 0)
+
+    def _write_streak(self, device_id: str, rule_id: str, streak: int) -> None:
+        key = (device_id, rule_id)
+        self._streak_fallback[key] = streak
+        try:
+            self._streaks.set_streak(device_id, rule_id, streak)
+        except PyMongoError as exc:
+            logger.warning("CEP streak persist failed (using memory fallback): %s", exc)
 
     def evaluate_once(self) -> int:
         """Create missing open alerts. Returns count of newly created alerts."""
@@ -131,15 +148,15 @@ class AlertEvaluator:
     ) -> int:
         created = 0
         for rule in rules:
-            key = (device.id, rule.id)
             value = _metric_value(device, rule.metric, now)
             matched = _compare(value, rule.operator, rule.threshold)
             if not matched:
-                self._streak[key] = 0
+                if self._read_streak(device.id, rule.id) != 0:
+                    self._write_streak(device.id, rule.id, 0)
                 continue
 
-            streak = self._streak.get(key, 0) + 1
-            self._streak[key] = streak
+            streak = self._read_streak(device.id, rule.id) + 1
+            self._write_streak(device.id, rule.id, streak)
             if streak < rule.consecutive_evals:
                 continue
 

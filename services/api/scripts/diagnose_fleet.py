@@ -60,7 +60,27 @@ def main() -> int:
         )
 
     print("\n=== GET /api/v1/diagnostics/fleet ===")
-    print(json.dumps(diag.get("data"), indent=2, default=str))
+    data = diag.get("data") or {}
+    print(json.dumps(data, indent=2, default=str))
+
+    print("\n=== Phase 2 identity summary ===")
+    print(f"  portalStyleDocCount (has device_name): {data.get('portalStyleDocCount')}")
+    print(f"  osagentStyleDocCount (id only):        {data.get('osagentStyleDocCount')}")
+    print(
+        f"  missingOrInvalidDeviceNameCount:       "
+        f"{data.get('missingOrInvalidDeviceNameCount')}"
+    )
+    notes = data.get("notes") or []
+    if notes:
+        print("  notes:")
+        for note in notes:
+            print(f"    - {note}")
+    if int(data.get("osagentStyleDocCount") or 0) > 0:
+        print(
+            "\nAction: ask the OS agent teammate to always send device_name "
+            "(hostname) on telemetry uploads.",
+            file=sys.stderr,
+        )
     return 0
 
 

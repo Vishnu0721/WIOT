@@ -5,6 +5,7 @@ import { useServices } from '@/app/providers/useServices'
 import { useAsyncResource } from '@/shared/hooks/useAsyncResource'
 import { AsyncBoundary } from '@/shared/ui/AsyncBoundary'
 import { PageHeader } from '@/shared/ui/PageHeader'
+import { CepRulesPanel } from '@/features/settings/CepRulesPanel'
 import { UserDirectory } from '@/features/settings/UserDirectory'
 
 export function SettingsPage() {
@@ -19,7 +20,7 @@ export function SettingsPage() {
         title="Settings"
         description={
           isAdmin
-            ? 'Organization, users, and admin controls.'
+            ? 'Organization, users, CEP rules, and admin controls.'
             : 'Your account details.'
         }
       />
@@ -61,6 +62,10 @@ export function SettingsPage() {
             <div className="panel__header">
               <div>
                 <h2 className="panel__title">Users & roles</h2>
+                <p className="panel__subtitle">
+                  Demo accounts only — invite and password-change UI are not in
+                  scope yet.
+                </p>
               </div>
             </div>
             <AsyncBoundary
@@ -77,6 +82,8 @@ export function SettingsPage() {
             </AsyncBoundary>
           </section>
 
+          <CepRulesPanel />
+
           <section className="panel">
             <div className="panel__header">
               <div>
@@ -89,9 +96,10 @@ export function SettingsPage() {
             </div>
             <div className="webhook-info">
               <p>
-                Open a device under Devices to send Restart (live webhook when
-                the OS agent has registered a <code>webhook_url</code>). OTA and
-                RDP stay unavailable until their agent payloads are supported.
+                Open a device under Devices to send Restart, OTA (with package
+                metadata), or Reset RDP. OTA needs an HTTPS host the agent
+                allow-lists; RDP requires the agent to allow-list{' '}
+                <code>rdp_reset</code>.
               </p>
               <Link className="btn btn--secondary btn--sm" to="/devices">
                 Go to devices
@@ -102,17 +110,20 @@ export function SettingsPage() {
           <section className="panel">
             <div className="panel__header">
               <div>
-                <h2 className="panel__title">Metric collection</h2>
+                <h2 className="panel__title">Evaluated metrics</h2>
+                <p className="panel__subtitle">
+                  CEP rules can use these fleet signals today. Threads, apps,
+                  network, and RDP are shown on devices but are not CEP metrics
+                  yet.
+                </p>
               </div>
             </div>
             <div className="filters">
-              {['CPU', 'Memory', 'Threads', 'Apps', 'Network', 'RDP'].map(
-                (item) => (
-                  <span key={item} className="filter-chip is-active">
-                    {item} on
-                  </span>
-                ),
-              )}
+              {['CPU %', 'Memory %', 'Offline seconds'].map((item) => (
+                <span key={item} className="filter-chip is-active">
+                  {item}
+                </span>
+              ))}
             </div>
           </section>
         </>

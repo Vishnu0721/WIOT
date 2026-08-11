@@ -110,11 +110,35 @@ def get_cep_rules_collection(settings: Settings) -> Collection:
     ]
 
 
+def get_cep_streaks_collection(settings: Settings) -> Collection:
+    """Durable consecutive-eval counters for the alert evaluator."""
+    client = get_mongo_client(settings)
+    return client[settings.resolved_mongodb_database][
+        settings.resolved_mongodb_cep_streaks_collection
+    ]
+
+
 def get_devices_collection(settings: Settings) -> Collection:
     """OS-agent device registry (webhook_url per device_id)."""
     client = get_mongo_client(settings)
     return client[settings.resolved_mongodb_database][
         settings.resolved_mongodb_devices_collection
+    ]
+
+
+def get_portal_commands_collection(settings: Settings) -> Collection:
+    """Portal command history (Option A — isolated from osagent `commands`)."""
+    client = get_mongo_client(settings)
+    return client[settings.resolved_mongodb_database][
+        settings.resolved_mongodb_portal_commands_collection
+    ]
+
+
+def get_portal_users_collection(settings: Settings) -> Collection:
+    """Portal durable users (demo seed once when empty)."""
+    client = get_mongo_client(settings)
+    return client[settings.resolved_mongodb_database][
+        settings.resolved_mongodb_portal_users_collection
     ]
 
 
