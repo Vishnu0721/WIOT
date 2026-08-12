@@ -11,6 +11,7 @@ from app.repositories.mongo.client import explain_mongo_error, is_mongo_configur
 from app.repositories.mongo.commands import MongoCommandRepository
 from app.schemas import (
     CommandCreateIn,
+    CommandDeleteOut,
     CommandOut,
     CommandStatus,
     CommandType,
@@ -223,3 +224,45 @@ class CommandService:
                 f"Could not list commands: {explain_mongo_error(exc)}",
                 status_code=503,
             ) from exc
+
+    def delete_for_device(self, device_id: str, command_id: str) -> CommandDeleteOut:
+        """Remove a portal history row only — does not undo the agent action."""
+        self._require_device(device_id)
+        repo = self._commands()
+        try:
+            command = repo.get(command_id)
+        except PyMongoError as exc:
+            raise AppError(
+                "MONGO_UNAVAILABLE",
+                f"Could not load command: {explain_mongo_error(exc)}",
+                status_code=503,
+            ) from exc
+
+        if command is None or command.device_id != device_id:
+            raise AppError(
+                "COMMAND_NOT_FOUND",
+                "That command was not found for this device.",
+                status_code=404,
+            )
+
+        try:
+            deleted = repo.delete(command_id)
+        except PyMongoError as exc:
+            raise AppError(
+                "MONGO_UNAVAILABLE",
+                f"Could not delete command: {explain_mongo_error(exc)}",
+                status_code=503,
+            ) from exc
+
+        if not deleted:
+            raise AppError(
+                "COMMAND_NOT_FOUND",
+                "That command was not found for this device.",
+                status_code=404,
+            )
+
+        self._publish(
+            device_id,
+            command.model_copy(update={"note": "Removed from portal history."}),
+        )
+        return CommandDeleteOut(commandId=command_id, deviceId=device_id)

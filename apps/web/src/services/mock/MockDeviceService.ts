@@ -137,4 +137,22 @@ export class MockDeviceService implements IDeviceService {
     mockCommands.unshift(command)
     return ok(command)
   }
+
+  async deleteCommand(
+    deviceId: string,
+    commandId: string,
+  ): Promise<ServiceResponse<{ commandId: string; deviceId: string }>> {
+    await delay()
+    const index = mockCommands.findIndex(
+      (command) => command.id === commandId && command.deviceId === deviceId,
+    )
+    if (index < 0) {
+      return fail(
+        'COMMAND_NOT_FOUND',
+        'That command was not found for this device.',
+      )
+    }
+    mockCommands.splice(index, 1)
+    return ok({ commandId, deviceId })
+  }
 }

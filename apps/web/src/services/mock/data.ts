@@ -17,14 +17,14 @@ export const mockUsers: User[] = [
   {
     id: 'user-admin',
     email: 'admin@wiot.app',
-    displayName: 'Alex Admin',
+    displayName: 'Vishnu',
     role: UserRole.Admin,
     createdAt: '2026-01-10T09:00:00.000Z',
   },
   {
     id: 'user-viewer',
     email: 'viewer@wiot.app',
-    displayName: 'Vera Viewer',
+    displayName: 'Ram',
     role: UserRole.Viewer,
     createdAt: '2026-02-14T11:30:00.000Z',
   },

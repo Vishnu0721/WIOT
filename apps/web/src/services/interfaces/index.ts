@@ -41,6 +41,10 @@ export interface IDeviceService {
     deviceId: string,
     input: QueueCommandInput,
   ): Promise<ServiceResponse<DeviceCommand>>
+  deleteCommand(
+    deviceId: string,
+    commandId: string,
+  ): Promise<ServiceResponse<{ commandId: string; deviceId: string }>>
 }
 
 /** Alert inbox contract. */

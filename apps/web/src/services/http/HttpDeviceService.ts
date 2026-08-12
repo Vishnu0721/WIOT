@@ -165,4 +165,14 @@ export class HttpDeviceService implements IDeviceService {
       },
     )
   }
+
+  deleteCommand(
+    deviceId: string,
+    commandId: string,
+  ): Promise<ServiceResponse<{ commandId: string; deviceId: string }>> {
+    return this.client.request<{ commandId: string; deviceId: string }>(
+      `/api/v1/devices/${encodeDeviceId(deviceId)}/commands/${encodeURIComponent(commandId)}`,
+      { method: 'DELETE' },
+    )
+  }
 }

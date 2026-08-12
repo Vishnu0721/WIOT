@@ -102,6 +102,15 @@ export class MockAuthService implements IAuthService {
 
   async getSession(): Promise<ServiceResponse<AuthSession | null>> {
     await delay(80)
-    return ok(readStoredSession())
+    const stored = readStoredSession()
+    if (!stored) return ok(null)
+    const fresh = mockUsers.find((entry) => entry.id === stored.user.id)
+    if (!fresh) {
+      writeSession(null)
+      return ok(null)
+    }
+    const session: AuthSession = { ...stored, user: fresh }
+    writeSession(session)
+    return ok(session)
   }
 }

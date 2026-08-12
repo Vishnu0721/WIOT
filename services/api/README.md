@@ -42,10 +42,10 @@ uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 
 ## Demo accounts
 
-| Email | Password | Role |
-|-------|----------|------|
-| `admin@wiot.app` | `wiot-demo` | admin |
-| `viewer@wiot.app` | `wiot-demo` | viewer |
+| Email | Password | Role | Display name |
+|-------|----------|------|--------------|
+| `admin@wiot.app` | `wiot-demo` | admin | Vishnu |
+| `viewer@wiot.app` | `wiot-demo` | viewer | Ram |
 
 Portal demo agent key (batch ingest only): `X-API-Key: wiot-agent-dev-key`
 
@@ -70,6 +70,7 @@ See `.env.example`. Common keys:
 | GET | `/api/v1/devices/{id}/metrics` | JWT |
 | GET | `/api/v1/devices/{id}/apps` | JWT |
 | GET/POST | `/api/v1/devices/{id}/commands` | JWT (POST admin) |
+| DELETE | `/api/v1/devices/{id}/commands/{commandId}` | JWT admin (history only) |
 | POST | `/api/v1/telemetry/batch` | `X-API-Key` (memory demo) |
 | GET | `/api/v1/alerts` | JWT |
 | POST | `/api/v1/alerts/{id}/acknowledge` | JWT admin |

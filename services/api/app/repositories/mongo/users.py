@@ -47,13 +47,36 @@ def _doc_to_record(doc: dict[str, Any]) -> UserRecord:
     return UserRecord.model_validate(payload)
 
 
+# Demo emails only. Real users keep whatever displayName is stored on their row.
+_DEMO_PLACEHOLDER_NAMES: tuple[tuple[str, str, str], ...] = (
+    ("admin@wiot.app", "Alex Admin", "Vishnu"),
+    ("viewer@wiot.app", "Vera Viewer", "Ram"),
+)
+
+
+def _align_demo_placeholder_names(collection: Any) -> None:
+    """Rename leftover demo placeholders only — never other emails or custom names."""
+    for email, old_name, new_name in _DEMO_PLACEHOLDER_NAMES:
+        try:
+            result = collection.update_one(
+                {"email": email, "displayName": old_name},
+                {"$set": {"displayName": new_name}},
+            )
+            if result.modified_count:
+                logger.info("Updated demo display name for %s", email)
+        except PyMongoError:
+            logger.warning(
+                "Could not align demo display name for %s", email, exc_info=True
+            )
+
+
 def _demo_users() -> list[UserRecord]:
     password_hash = hash_password("wiot-demo")
     return [
         UserRecord(
             id="user-admin",
             email="admin@wiot.app",
-            displayName="Alex Admin",
+            displayName="Vishnu",
             role=UserRole.ADMIN,
             createdAt=datetime(2026, 1, 10, 9, 0, tzinfo=timezone.utc),
             passwordHash=password_hash,
@@ -61,7 +84,7 @@ def _demo_users() -> list[UserRecord]:
         UserRecord(
             id="user-viewer",
             email="viewer@wiot.app",
-            displayName="Vera Viewer",
+            displayName="Ram",
             role=UserRole.VIEWER,
             createdAt=datetime(2026, 2, 14, 11, 30, tzinfo=timezone.utc),
             passwordHash=password_hash,
@@ -101,6 +124,8 @@ class MongoUserRepository(IUserRepository):
                 logger.info(
                     "Seeded demo portal_users (admin@wiot.app / viewer@wiot.app)"
                 )
+            else:
+                _align_demo_placeholder_names(collection)
             _seeded_for.add(key)
 
     def list_users(self) -> list[UserOut]:

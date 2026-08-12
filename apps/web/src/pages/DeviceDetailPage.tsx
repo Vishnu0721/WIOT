@@ -177,7 +177,8 @@ export function DeviceDetailPage() {
                 <div>
                   <h2 className="panel__title">Running apps</h2>
                   <p className="panel__subtitle">
-                    Process snapshot from the agent.
+                    Process snapshot from the agent. Stop/Kill is not available
+                    yet — the OS agent has no process-kill command.
                   </p>
                 </div>
               </div>

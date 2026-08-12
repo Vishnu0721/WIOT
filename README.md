@@ -66,10 +66,12 @@ Open the printed local URL (usually `http://localhost:5173`). Prefer `http://127
 
 ### Demo login
 
-| Email | Password | Role |
-|-------|----------|------|
-| `admin@wiot.app` | `wiot-demo` | admin |
-| `viewer@wiot.app` | `wiot-demo` | viewer |
+| Email | Password | Role | Display name |
+|-------|----------|------|--------------|
+| `admin@wiot.app` | `wiot-demo` | admin | Vishnu |
+| `viewer@wiot.app` | `wiot-demo` | viewer | Ram |
+
+The header shows each account’s stored `displayName`. Real users keep their own names.
 
 ## Quick start (API)
 

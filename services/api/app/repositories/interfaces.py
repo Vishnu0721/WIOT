@@ -123,6 +123,10 @@ class ICommandRepository(ABC):
     def save(self, command: CommandOut) -> CommandOut:
         raise NotImplementedError
 
+    @abstractmethod
+    def delete(self, command_id: str) -> bool:
+        raise NotImplementedError
+
 
 class UnitOfWork(ABC):
     """Composition root for repositories — swap memory → Mongo in Phase 2."""

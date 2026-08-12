@@ -86,3 +86,12 @@ class MongoCommandRepository(ICommandRepository):
             logger.exception("Mongo save command failed")
             raise
         return command
+
+    def delete(self, command_id: str) -> bool:
+        collection = get_portal_commands_collection(self._settings)
+        try:
+            result = collection.delete_one({"id": command_id})
+        except PyMongoError:
+            logger.exception("Mongo delete command failed")
+            raise
+        return result.deleted_count > 0

@@ -24,9 +24,11 @@ import {
   navCloseDelayMs,
   resolveNavMode,
 } from '../src/shared/lib/navMode.ts'
+import { friendlyCommandNote } from '../src/shared/lib/commandNote.ts'
 import { createMockServices } from '../src/services/createServices.ts'
 import {
   AlertSeverity,
+  CommandType,
   DevicePlatform,
   DeviceStatus,
   UserRole,
@@ -168,6 +170,23 @@ async function main() {
   assert.equal(adminLogin.ok, true)
   if (adminLogin.ok) {
     assert.equal(adminLogin.data.user.role, UserRole.Admin)
+    assert.equal(adminLogin.data.user.displayName, 'Vishnu')
+  }
+
+  const refused = friendlyCommandNote(
+    'Could not reach agent webhook at http://localhost:5000/command: [WinError 10061] No connection could be made because the target machine actively refused it',
+  )
+  assert.ok(refused)
+  assert.match(refused.summary, /Could not reach the agent/)
+  assert.ok(refused.detail)
+
+  const viewerLogin = await services.auth.login({
+    email: 'viewer@wiot.app',
+    password: MOCK_PASSWORD,
+  })
+  assert.equal(viewerLogin.ok, true)
+  if (viewerLogin.ok) {
+    assert.equal(viewerLogin.data.user.displayName, 'Ram')
   }
 
   const devices = await services.devices.listDevices()
@@ -182,6 +201,18 @@ async function main() {
     if (history.ok) {
       assert.ok(history.data.length > 0)
     }
+  }
+
+  const queued = await services.devices.queueCommand('dev-win-01', {
+    type: CommandType.Restart,
+  })
+  assert.equal(queued.ok, true)
+  if (queued.ok) {
+    const removed = await services.devices.deleteCommand(
+      'dev-win-01',
+      queued.data.id,
+    )
+    assert.equal(removed.ok, true)
   }
 
   const missing = await services.devices.getDevice('does-not-exist')

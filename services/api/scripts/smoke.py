@@ -112,6 +112,14 @@ def main() -> None:
     assert status == 200 and cmd["data"]["status"] == "queued", cmd
     print("command queue ok")
 
+    status, deleted = req(
+        "DELETE",
+        f"/api/v1/devices/{device_id}/commands/{cmd['data']['id']}",
+        headers=auth,
+    )
+    assert status == 200 and deleted["data"]["commandId"] == cmd["data"]["id"], deleted
+    print("command delete ok")
+
     status, tel = req(
         "POST",
         "/api/v1/telemetry/batch",

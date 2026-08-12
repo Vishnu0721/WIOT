@@ -192,6 +192,11 @@ class CommandOut(ApiModel):
     note: str | None = None
 
 
+class CommandDeleteOut(ApiModel):
+    command_id: str = Field(alias="commandId")
+    device_id: str = Field(alias="deviceId")
+
+
 class LoginRequest(BaseModel):
     email: EmailStr
     password: str = Field(min_length=1)

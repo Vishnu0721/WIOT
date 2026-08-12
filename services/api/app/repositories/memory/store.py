@@ -227,6 +227,10 @@ class MemoryCommandRepository(ICommandRepository):
             self._commands[command.id] = command
             return command
 
+    def delete(self, command_id: str) -> bool:
+        with _STORE_LOCK:
+            return self._commands.pop(command_id, None) is not None
+
 
 class MemoryUnitOfWork(UnitOfWork):
     def __init__(self) -> None:
@@ -284,7 +288,7 @@ def seed_memory_uow(uow: MemoryUnitOfWork) -> None:
             UserRecord(
                 id="user-admin",
                 email="admin@wiot.app",
-                displayName="Alex Admin",
+                displayName="Vishnu",
                 role=UserRole.ADMIN,
                 createdAt=datetime(2026, 1, 10, 9, 0, tzinfo=timezone.utc),
                 password_hash=password_hash,
@@ -292,7 +296,7 @@ def seed_memory_uow(uow: MemoryUnitOfWork) -> None:
             UserRecord(
                 id="user-viewer",
                 email="viewer@wiot.app",
-                displayName="Vera Viewer",
+                displayName="Ram",
                 role=UserRole.VIEWER,
                 createdAt=datetime(2026, 2, 14, 11, 30, tzinfo=timezone.utc),
                 password_hash=password_hash,
