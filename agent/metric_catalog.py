@@ -24,6 +24,7 @@ _ALL_METRICS = (
     ("running_applications", "Running Applications"),
     ("network_response_time", "Network Response Time"),
     ("remote_desktop_connections", "Remote Desktop Connections"),
+    ("top_processes", "Top Processes"),
 )
 
 ALL_METRIC_KEYS = tuple(key for key, _ in _ALL_METRICS)

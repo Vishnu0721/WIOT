@@ -146,6 +146,70 @@ python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
 python agent/main.py
 ```
 
+## Background Operation
+
+The agent is a background service with a window attached, not a window that
+happens to collect telemetry.
+
+```
+Start Agent ─▶ telemetry loop + webhook + retry worker start
+Close window ─▶ window hides to the system tray; the agent keeps running
+Reopen (tray or relaunch) ─▶ same agent, live state
+Stop Agent ─▶ every background worker and the webhook listener stop
+Exit (tray) ─▶ confirms first if the agent is running, then quits
+```
+
+`runtime.AgentRuntime` owns the collector and the webhook listener;
+`gui.MainWindow` is only a view over it and is passed the runtime by
+`main.py`. Closing the window destroys widgets, not the runtime, which is
+why a reopened window shows live state (agent uptime, last upload, current
+readings) rather than a stale snapshot.
+
+`single_instance.py` claims a named local socket at startup. A second launch
+finds it, asks the running instance to raise its window, and exits — so a
+device never runs two telemetry loops or two webhook servers. If QtNetwork
+is unavailable (some trimmed Linux images lack the Kerberos libraries it
+links against) the guard degrades to a logged warning instead of blocking
+startup; install `libgssapi-krb5-2` to enable it.
+
+## Process Monitoring
+
+`process_monitor.py` performs **one** process-table scan per collection
+cycle, shared by `running_threads`, `running_applications` and
+`top_processes` (a 2-second cache dedupes the concurrent collectors).
+
+Per-process CPU is a delta measurement: `psutil.Process.cpu_percent()`
+returns 0.0 the first time it is called on a handle. The sampler therefore
+keeps handles alive between cycles, and primes a baseline when the agent
+starts — the priming scan is deliberately discarded rather than cached, so
+the first uploaded document carries real percentages instead of zeros.
+
+Values are divided by the logical CPU count, so a process using two cores of
+eight reads ~25% (as Task Manager shows) and is directly comparable with the
+system-wide `cpu_percent`.
+
+Cost control on Windows, where `status`, `username` and `create_time` each
+require opening every process (~1s per attribute across ~300 processes):
+only `pid`, `name`, `num_threads` and `memory_info` are read for all
+processes; the expensive attributes are fetched for the reported top rows
+only. Windows' *System Idle Process* is excluded — it measures unused CPU
+and would otherwise top every list.
+
+New telemetry fields (all optional and backward compatible):
+
+```json
+"process_count": 326,
+"top_processes": [
+  {"name": "chrome.exe", "pid": 1234, "cpu_percent": 12.5,
+   "memory_percent": 3.2, "memory_rss_mb": 512.4, "threads": 18,
+   "status": "running"}
+]
+```
+
+`running_applications_count` counts user-level applications; `process_count`
+is every process on the machine. The upload limit is
+`top_processes_limit` in `config.json` (default 10, clamped to 50).
+
 ## API
 
 | Method | Path | Auth | Purpose |
@@ -204,11 +268,27 @@ Edit the `ALLOWED_*` sets at the top of `agent/guardrails.py` for your fleet.
 ## Packaging
 
 ```bash
-pyinstaller --noconfirm --windowed --name "wIoT Agent" agent/main.py
+pyinstaller --noconfirm --windowed --clean --name "wIoT Agent" --paths agent --collect-submodules uvicorn --hidden-import PySide6.QtNetwork agent/main.py
 ```
 
-The agent bundles no database driver, so no MongoDB credential can end up in
-the `.exe`. The built agent needs only `WIOT_SERVER_URL` and `DEVICE_TOKEN`.
+- `--collect-submodules uvicorn` — uvicorn imports its loop/protocol backends
+  dynamically, which PyInstaller cannot see.
+- `--hidden-import PySide6.QtNetwork` — used by the single-instance guard.
+
+Then place `.env` beside the executable:
+
+```
+dist/wIoT Agent/
+├── wIoT Agent.exe
+├── .env
+└── _internal/
+```
+
+When frozen, the agent reads `.env` and writes `config.json` and `agent.log`
+next to the executable, falling back to `%LOCALAPPDATA%\wIoT\` if that
+directory is read-only (e.g. an install under Program Files). The agent
+bundles no database driver, so no MongoDB credential can end up in the
+`.exe`; it needs only `WIOT_SERVER_URL` and `DEVICE_TOKEN`.
 
 ## Security Notes
 

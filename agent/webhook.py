@@ -223,10 +223,26 @@ class WebhookServer:
     def _run(self) -> None:
         self._loop = asyncio.new_event_loop()
         asyncio.set_event_loop(self._loop)
-        app = self._build_app()
-        uv_config = uvicorn.Config(app, host=self.host, port=self.port, log_level="warning", loop="asyncio")
-        self._server = uvicorn.Server(uv_config)
         try:
+            # Building the app and the uvicorn config must be inside the
+            # try: in a frozen build a missing dependency raises here, and
+            # anything raised outside it kills this thread with no trace.
+            app = self._build_app()
+            uv_config = uvicorn.Config(
+                app,
+                host=self.host,
+                port=self.port,
+                log_level="warning",
+                loop="asyncio",
+                # uvicorn's default logging config names its formatter by
+                # dotted path, which dictConfig cannot resolve inside a
+                # PyInstaller bundle ("Unable to configure formatter
+                # 'default'"). The agent logs through its own logger, so
+                # opting out is both a fix and less noise.
+                log_config=None,
+            )
+            self._server = uvicorn.Server(uv_config)
+
             if not config.WEBHOOK_AUTH_TOKEN:
                 logger.log(
                     "WARNING",
@@ -238,5 +254,12 @@ class WebhookServer:
         except OSError as e:
             self.last_error = str(e)
             logger.log("ERROR", "Webhook failed to start", f"{self.host}:{self.port}: {e}")
+        except BaseException as e:  # noqa: BLE001
+            # This runs on a worker thread with no console in a packaged
+            # build, so an unhandled error here would vanish without trace
+            # (a missing dependency in a frozen build looks exactly like the
+            # listener silently never starting). Record it instead.
+            self.last_error = f"{type(e).__name__}: {e}"
+            logger.log("ERROR", "Webhook listener crashed", self.last_error)
         finally:
             self._loop.close()

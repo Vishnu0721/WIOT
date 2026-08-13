@@ -7,6 +7,7 @@ string or database credential is ever loaded, stored, or bundled here.
 
 import json
 import os
+import sys
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -15,8 +16,33 @@ import metric_catalog
 import secure_store
 from device_identity import DATA_DIR
 
-BASE_DIR = Path(__file__).resolve().parent
-CONFIG_PATH = BASE_DIR / "config.json"
+IS_FROZEN = getattr(sys, "frozen", False)
+
+# When packaged with PyInstaller the agent lives next to its .env, so the
+# directory of the executable is the configuration root. In a source checkout
+# that is the agent package directory.
+BASE_DIR = Path(sys.executable).resolve().parent if IS_FROZEN else Path(__file__).resolve().parent
+
+
+def _writable_config_path() -> Path:
+    """Prefer config.json beside the agent; fall back to the per-user data
+    directory when that location is read-only (e.g. installed under
+    Program Files), so settings can always be saved."""
+    candidate = BASE_DIR / "config.json"
+    if candidate.exists():
+        return candidate
+    try:
+        BASE_DIR.mkdir(parents=True, exist_ok=True)
+        probe = BASE_DIR / ".wiot-write-test"
+        probe.touch()
+        probe.unlink()
+        return candidate
+    except OSError:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        return DATA_DIR / "config.json"
+
+
+CONFIG_PATH = _writable_config_path()
 
 load_dotenv(BASE_DIR / ".env")
 
@@ -26,6 +52,9 @@ ENV_DEVICE_TOKEN = os.getenv("DEVICE_TOKEN", "")
 WEBHOOK_AUTH_TOKEN = os.getenv("WEBHOOK_AUTH_TOKEN", "")
 PING_TARGET_HOST = os.getenv("PING_TARGET_HOST", "8.8.8.8")
 
+DEFAULT_TOP_PROCESSES_LIMIT = 10
+MAX_TOP_PROCESSES_LIMIT = 50
+
 DEFAULT_CONFIG = {
     # Only metrics this platform actually supports — on Linux there is no
     # Remote Desktop Connections entry at all.
@@ -33,6 +62,7 @@ DEFAULT_CONFIG = {
     "collection_interval": 5,
     "server_url": ENV_SERVER_URL,
     "webhook_url": "http://localhost:5000",
+    "top_processes_limit": DEFAULT_TOP_PROCESSES_LIMIT,
 }
 
 
@@ -78,6 +108,16 @@ def save_config(cfg: dict) -> None:
         json.dump(cfg, f, indent=2)
 
 
+def get_top_processes_limit() -> int:
+    """How many processes to upload per cycle. Bounded so a hand-edited
+    config cannot produce enormous telemetry documents."""
+    try:
+        value = int(load_config().get("top_processes_limit", DEFAULT_TOP_PROCESSES_LIMIT))
+    except (TypeError, ValueError):
+        return DEFAULT_TOP_PROCESSES_LIMIT
+    return max(1, min(value, MAX_TOP_PROCESSES_LIMIT))
+
+
 def get_device_token() -> str:
     """Token from the OS keystore, falling back to .env on first run."""
     return secure_store.load_token() or ENV_DEVICE_TOKEN
@@ -87,15 +127,39 @@ def set_device_token(token: str) -> None:
     secure_store.save_token(token)
 
 
+def validate_device_token(token: str) -> str:
+    """Return "" if the token is usable, else a human-readable reason.
+
+    An empty token previously produced the header `Authorization: Bearer `,
+    which httpx rejects outright with "Illegal header value b'Bearer '" —
+    an opaque error that looks like a bug rather than missing configuration.
+    The token value itself is never included in the returned message.
+    """
+    if not token or not token.strip():
+        return "DEVICE_TOKEN is not set — add it to .env or Settings"
+    if token != token.strip():
+        return "DEVICE_TOKEN has leading or trailing whitespace"
+    try:
+        token.encode("ascii")
+    except UnicodeEncodeError:
+        return "DEVICE_TOKEN contains non-ASCII characters"
+    if any(ch in token for ch in "\r\n\t") or any(ord(ch) < 32 for ch in token):
+        return "DEVICE_TOKEN contains control characters"
+    return ""
+
+
 __all__ = [
     "BASE_DIR",
     "CONFIG_PATH",
     "DATA_DIR",
     "DEFAULT_CONFIG",
+    "IS_FROZEN",
     "PING_TARGET_HOST",
     "WEBHOOK_AUTH_TOKEN",
     "get_device_token",
+    "get_top_processes_limit",
     "load_config",
     "save_config",
     "set_device_token",
+    "validate_device_token",
 ]

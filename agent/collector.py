@@ -15,6 +15,7 @@ from collections import deque
 from datetime import datetime, timezone
 
 import metrics
+import process_monitor
 from device_identity import get_device_id
 from logger import get_logger
 from telemetry_client import TelemetryClient
@@ -42,6 +43,7 @@ class TelemetryCollector:
         self._webhook_url = ""
         self._registered = False
         self._spool: deque[dict] = deque()
+        self._last_failure = ""
 
         # Upload counters, read by the dashboard. Plain int reads/writes are
         # atomic under CPython, so the GUI can poll these without a lock.
@@ -127,6 +129,10 @@ class TelemetryCollector:
             interval = self._interval
         logger.log("INFO", "Agent started", f"Collecting every {interval}s")
 
+        # Establish the per-process CPU baseline before the first upload,
+        # otherwise every process would report 0% in that first document.
+        await asyncio.to_thread(process_monitor.prime)
+
         while not self._stop_event.is_set():
             with self._lock:
                 interval = self._interval
@@ -174,19 +180,29 @@ class TelemetryCollector:
 
         if result.ok:
             self.uploads_ok += 1
-            logger.log("INFO", "Telemetry uploaded successfully")
-            await self._flush_spool()
+            had_backlog = bool(self._spool)
+            if self._last_failure:
+                # Recovery is worth a line even though routine successes are
+                # throttled; re-arm the throttles for the next outage.
+                logger.log("INFO", "Backend reachable again")
+                logger.reset_throttle()
+                self._last_failure = ""
+            logger.log_throttled("INFO", "Telemetry uploaded successfully", interval=30.0)
+            await self._flush_spool(had_backlog)
         else:
             self.uploads_failed += 1
             with self._lock:
                 self._registered = False
-            reason = (
-                f"Authentication rejected: {result.message}"
-                if result.is_auth_failure
-                else result.message
-            )
             self._spool_payload(payload)
-            logger.log("ERROR", "Telemetry upload failed", reason)
+
+            event = "Configuration error" if result.config_error else "Backend unavailable"
+            if result.message != self._last_failure:
+                # First occurrence of a new problem always logs; repeats of
+                # the same message are throttled so an outage cannot flood.
+                logger.log("ERROR", event, result.message)
+                self._last_failure = result.message
+            else:
+                logger.log_throttled("ERROR", event, result.message, interval=60.0)
 
         if self.on_upload:
             self.on_upload(when, result.ok, result.message)
@@ -208,7 +224,7 @@ class TelemetryCollector:
         else:
             logger.log("INFO", "Telemetry buffered for retry", f"{len(self._spool)} pending")
 
-    async def _flush_spool(self) -> None:
+    async def _flush_spool(self, had_backlog: bool = True) -> None:
         """Replay spooled samples oldest-first, a bounded batch per tick so
         catching up never stalls live collection."""
         sent = 0
@@ -217,16 +233,17 @@ class TelemetryCollector:
             result = await self.client.send_telemetry(payload)
             if not result.ok:
                 # Backend went away again; keep the rest for the next tick.
-                logger.log("WARNING", "Buffered telemetry retry paused", result.message)
+                logger.log_throttled("WARNING", "Buffered telemetry retry paused", result.message)
                 return
             self._spool.popleft()
             sent += 1
 
-        if sent:
+        if sent and had_backlog:
             logger.log(
                 "INFO",
-                f"Delivered {sent} buffered sample(s)",
-                f"{len(self._spool)} still pending" if self._spool else "buffer empty",
+                "Telemetry retry succeeded",
+                f"Delivered {sent} buffered sample(s); "
+                + (f"{len(self._spool)} still pending" if self._spool else "buffer empty"),
             )
 
     async def _interruptible_sleep(self) -> None:

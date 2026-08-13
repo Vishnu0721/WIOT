@@ -36,6 +36,22 @@ class MemoryUsage(BaseModel):
     percent: float | None = None
 
 
+class ProcessInfo(BaseModel):
+    """One entry of `top_processes`. Extra keys are allowed so a newer agent
+    can add process attributes without a backend deploy."""
+
+    model_config = ConfigDict(extra="allow")
+
+    name: str = ""
+    pid: int | None = None
+    cpu_percent: float | None = None
+    memory_percent: float | None = None
+    memory_rss_mb: float | None = None
+    memory_vms_mb: float | None = None
+    threads: int | None = None
+    status: str | None = None
+
+
 class TelemetryIn(BaseModel):
     # Reject unknown fields so a typo'd metric name fails loudly rather than
     # silently landing in the database as junk.
@@ -52,7 +68,20 @@ class TelemetryIn(BaseModel):
     network_latency_ms: float | None = None
     rdp_sessions: Any | None = None
 
+    # --- process telemetry (optional: older agents omit these entirely) ---
+    process_count: int | None = None
+    top_processes: list[ProcessInfo] | None = None
+
     _check_id = field_validator("device_id")(_validate_device_id)
+
+    @field_validator("top_processes")
+    @classmethod
+    def _cap_top_processes(cls, value):
+        """Defensive bound: a misconfigured or hostile agent must not be able
+        to push an unbounded process list into the database."""
+        if value is not None and len(value) > 100:
+            raise ValueError("top_processes may contain at most 100 entries")
+        return value
 
 
 class CommandIn(BaseModel):

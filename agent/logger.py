@@ -3,12 +3,39 @@ to subscribers (the GUI activity log) without depending on any UI toolkit.
 """
 
 import logging
+import sys
 import threading
+import time
 from datetime import datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-LOG_PATH = Path(__file__).resolve().parent / "agent.log"
+def _log_path() -> Path:
+    """Log beside the executable when frozen.
+
+    Under PyInstaller `__file__` points inside the bundle's private
+    directory, so the log would land somewhere the user never looks (and, in
+    one-file mode, in a temp dir that is deleted on exit).
+    """
+    if getattr(sys, "frozen", False):
+        base = Path(sys.executable).resolve().parent
+    else:
+        base = Path(__file__).resolve().parent
+    try:
+        base.mkdir(parents=True, exist_ok=True)
+        probe = base / ".wiot-log-test"
+        probe.touch()
+        probe.unlink()
+        return base / "agent.log"
+    except OSError:
+        # Read-only install location: fall back to the per-user data dir.
+        from device_identity import DATA_DIR
+
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        return DATA_DIR / "agent.log"
+
+
+LOG_PATH = _log_path()
 
 _file_logger = logging.getLogger("wiot_agent")
 _file_logger.setLevel(logging.DEBUG)
@@ -32,6 +59,8 @@ class ActivityLogger:
                 instance = super().__new__(cls)
                 instance._subscribers = []
                 instance._sub_lock = threading.Lock()
+                instance._throttled = {}
+                instance._throttle_lock = threading.Lock()
                 cls._instance = instance
         return cls._instance
 
@@ -44,6 +73,29 @@ class ActivityLogger:
         with self._sub_lock:
             if callback in self._subscribers:
                 self._subscribers.remove(callback)
+
+    def log_throttled(self, level: str, event: str, message: str = "", interval: float = 60.0) -> None:
+        """Log at most once per `interval` for a given event.
+
+        Recurring conditions — an unreachable backend, a process the agent
+        can never inspect — would otherwise write one line per collection
+        cycle and bury everything else in the activity log.
+        """
+        now = time.monotonic()
+        with self._throttle_lock:
+            last = self._throttled.get(event, 0.0)
+            if now - last < interval:
+                return
+            self._throttled[event] = now
+        self.log(level, event, message)
+
+    def reset_throttle(self, event: str | None = None) -> None:
+        """Allow an event to log immediately again (e.g. after recovery)."""
+        with self._throttle_lock:
+            if event is None:
+                self._throttled.clear()
+            else:
+                self._throttled.pop(event, None)
 
     def log(self, level: str, event: str, message: str = "") -> None:
         timestamp = datetime.now()

@@ -26,8 +26,12 @@ from PySide6.QtCore import (
 from PySide6.QtGui import QColor, QGuiApplication, QPainter
 from PySide6.QtWidgets import (
     QAbstractButton,
+    QApplication,
     QComboBox,
     QFrame,
+    QMenu,
+    QMessageBox,
+    QSystemTrayIcon,
     QGridLayout,
     QHBoxLayout,
     QLabel,
@@ -42,7 +46,6 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-import collector
 import config
 import device_identity
 import guardrails
@@ -83,6 +86,7 @@ METRIC_STYLE = {
     "running_applications": ("apps", AMBER),
     "network_response_time": ("network", BLUE),
     "remote_desktop_connections": ("monitor", PINK),
+    "top_processes": ("terminal", PURPLE),
 }
 
 # Short captions for the overview tiles.
@@ -93,6 +97,7 @@ OVERVIEW_TITLES = {
     "running_applications": "Applications",
     "network_response_time": "Network",
     "remote_desktop_connections": "RDP",
+    "top_processes": "Processes",
 }
 
 METRICS = {
@@ -556,11 +561,19 @@ class MainWindow(QMainWindow):
         ("About", "info"),
     )
 
-    def __init__(self):
+    def __init__(self, runtime):
         super().__init__()
         self.setWindowTitle("wIoT OS Agent")
         self.setWindowFlag(Qt.FramelessWindowHint)
         self._size_to_screen()
+
+        # The runtime is injected, not created here: this window is a view
+        # over a background service that outlives it.
+        self.runtime = runtime
+        self.collector = runtime.collector
+        self.webhook = runtime.webhook
+        self.tray_available = True
+        self._exiting = False
 
         self.bridge = SignalBridge()
         self.bridge.log_line.connect(self._append_log)
@@ -572,25 +585,21 @@ class MainWindow(QMainWindow):
         self.logger = get_logger()
         self.logger.subscribe(self._on_log_event)
 
-        self.cfg = config.load_config()
+        self.cfg = runtime.cfg
         self.device_id = device_identity.get_device_id()
-        self._started_at = datetime.now()
-        self._last_upload: datetime | None = None
-
-        self.collector = collector.TelemetryCollector(
-            server_url=self.cfg["server_url"],
-            device_token=config.get_device_token(),
-            on_upload=self._handle_upload,
-            on_registered=self._handle_registered,
-            on_sample=self._handle_sample,
-        )
-        self.webhook = webhook.WebhookServer(on_event=self._handle_webhook_event)
+        self._last_upload: datetime | None = runtime.last_upload_at
 
         self._build_ui()
+        self._build_tray()
+
+        runtime.subscribe(self._on_runtime_event)
 
         self.logger.log("INFO", "Application started")
         self.logger.log("INFO", "Configuration loaded")
-        self._start_webhook(self.cfg["webhook_url"])
+
+        # The webhook belongs to the agent, not the window: it starts with
+        # the agent and is not touched by opening or closing the GUI.
+        self._refresh_from_runtime()
 
         # One timer drives uptime, queue depth and upload counters. Polling a
         # few integers once a second is cheaper and simpler than signalling
@@ -770,6 +779,8 @@ class MainWindow(QMainWindow):
         layout.addWidget(self._build_connection_card())
         layout.addWidget(self._build_overview_card())
 
+        layout.addWidget(self._build_top_apps_card())
+
         split = QHBoxLayout()
         split.setSpacing(14)
         metrics_card = self._build_enabled_metrics_card()
@@ -868,6 +879,69 @@ class MainWindow(QMainWindow):
 
         card.body().addLayout(grid)
         return card
+
+    # Only a handful of rows: this is a status panel, not a task manager.
+    TOP_APPS_ROWS = 5
+
+    def _build_top_apps_card(self) -> Card:
+        card = Card("Top Applications")
+        body = card.body()
+
+        header = QHBoxLayout()
+        for text, width, align in (
+            ("Application", 0, Qt.AlignLeft),
+            ("CPU", 90, Qt.AlignRight),
+            ("Memory", 110, Qt.AlignRight),
+        ):
+            label = QLabel(text)
+            label.setObjectName("fieldLabel")
+            if width:
+                label.setFixedWidth(width)
+            header.addWidget(label, 1 if not width else 0, align)
+        body.addLayout(header)
+
+        self.top_app_rows = []
+        for _ in range(self.TOP_APPS_ROWS):
+            row = QHBoxLayout()
+            name = QLabel("—")
+            cpu = QLabel("")
+            cpu.setFixedWidth(90)
+            mem = QLabel("")
+            mem.setFixedWidth(110)
+            cpu.setStyleSheet(f"color: {BLUE}; font-weight: 600;")
+            mem.setStyleSheet(f"color: {MUTED};")
+            row.addWidget(name, 1, Qt.AlignLeft)
+            row.addWidget(cpu, 0, Qt.AlignRight)
+            row.addWidget(mem, 0, Qt.AlignRight)
+            body.addLayout(row)
+            self.top_app_rows.append((name, cpu, mem))
+
+        self.lbl_top_apps_note = QLabel("Waiting for the first sample…")
+        self.lbl_top_apps_note.setObjectName("hint")
+        body.addWidget(self.lbl_top_apps_note)
+        return card
+
+    def _render_top_processes(self, processes: list) -> None:
+        for index, (name, cpu, mem) in enumerate(self.top_app_rows):
+            if index < len(processes):
+                proc = processes[index]
+                name.setText(str(proc.get("name", "?")))
+                cpu.setText(f"{proc.get('cpu_percent', 0):.1f}% CPU")
+                mem.setText(f"{proc.get('memory_rss_mb', 0):.0f} MB")
+            else:
+                name.setText("—")
+                cpu.setText("")
+                mem.setText("")
+
+        if processes:
+            self.lbl_top_apps_note.setText(
+                f"Top {min(len(processes), self.TOP_APPS_ROWS)} of "
+                f"{len(processes)} reported, by CPU share"
+            )
+        elif self.cfg["enabled_metrics"].get("top_processes", True):
+            self.lbl_top_apps_note.setText("Waiting for the first sample…")
+        else:
+            self.lbl_top_apps_note.setText("Top Processes metric is disabled")
 
     def _build_enabled_metrics_card(self) -> Card:
         card = Card("Enabled Metrics")
@@ -1209,16 +1283,14 @@ class MainWindow(QMainWindow):
     # ---------------------------------------------------------- handlers --
 
     def _on_toggle_connection(self) -> None:
-        if self.collector.is_running:
-            self.collector.stop()
+        if self.runtime.is_running:
+            self.runtime.stop()
             self._set_connected(False)
         else:
-            self.collector.start(
-                self.cfg["collection_interval"], self.cfg["enabled_metrics"], self.cfg["webhook_url"]
-            )
+            self.runtime.start()
             self._set_connected(True)
 
-    def _set_connected(self, running: bool) -> None:
+    def _set_connected(self, running: bool, announce: bool = True) -> None:
         if running:
             self.btn_connect.setText("  Disconnect")
             self.btn_connect.setObjectName("danger")
@@ -1236,8 +1308,10 @@ class MainWindow(QMainWindow):
             self._set_connection_label(False)
         self.btn_connect.style().unpolish(self.btn_connect)
         self.btn_connect.style().polish(self.btn_connect)
-        # Focus would otherwise stay on a button whose meaning just flipped.
-        self.setFocus(Qt.OtherFocusReason)
+        self._update_tray_state(running)
+        if announce:
+            # Focus would otherwise stay on a button whose meaning just flipped.
+            self.setFocus(Qt.OtherFocusReason)
 
     def _set_connection_label(self, connected: bool) -> None:
         self.lbl_connection.setText("Connected" if connected else "Disconnected")
@@ -1247,8 +1321,9 @@ class MainWindow(QMainWindow):
 
     def _on_metric_toggled(self, key: str, checked: bool) -> None:
         self.cfg["enabled_metrics"][key] = checked
-        config.save_config(self.cfg)
-        self.collector.configure(enabled_metrics=self.cfg["enabled_metrics"])
+        self.runtime.apply_config(self.cfg)
+        if key == "top_processes" and not checked:
+            self._render_top_processes([])
         if not checked:
             self.overview_tiles[key].set_value("--", "", "Disabled")
             self.detail_values[key].setText("Disabled")
@@ -1257,8 +1332,7 @@ class MainWindow(QMainWindow):
     def _on_interval_changed(self, _index: int) -> None:
         value = int(self.combo_interval.currentData())
         self.cfg["collection_interval"] = value
-        config.save_config(self.cfg)
-        self.collector.configure(interval=value)
+        self.runtime.apply_config(self.cfg)
         self.logger.log("INFO", f"Collection interval set to {value} seconds")
 
     def _on_save_server(self) -> None:
@@ -1271,14 +1345,19 @@ class MainWindow(QMainWindow):
 
         self.edit_server_url.setText(url)
         token = self.edit_token.text().strip()
+
+        problem = config.validate_device_token(token)
+        if problem:
+            # Reported without ever echoing the token value.
+            self.logger.log("WARNING", "Configuration error", problem)
+
         self.cfg["server_url"] = url
-        config.save_config(self.cfg)
         try:
             config.set_device_token(token)
         except OSError as e:
             self.logger.log("ERROR", "Could not store device token", str(e))
             return
-        self.collector.configure(server_url=url, device_token=token)
+        self.runtime.apply_config(self.cfg)
         self.lbl_server.setText(url)
         self.side_server.setText(url)
         self.logger.log("INFO", "Server settings saved", url)
@@ -1296,14 +1375,16 @@ class MainWindow(QMainWindow):
             self.edit_webhook_url.setText(self.cfg["webhook_url"])
             return
         self.cfg["webhook_url"] = url
-        config.save_config(self.cfg)
-        self.collector.configure(webhook_url=url)
-        self._start_webhook(url)
+        self.runtime.apply_config(self.cfg)
+        if self.runtime.is_running:
+            # Rebind only while the agent is running; the listener's lifetime
+            # belongs to the agent, not to this window.
+            self._start_webhook(url)
         self.btn_save_hook.flash(GREEN, MUTED)
         self.logger.log("INFO", "Webhook URL saved", url)
 
     def _start_webhook(self, url: str) -> None:
-        self.webhook.start(url)
+        self.runtime.start_webhook(url)
         # The bind can fail asynchronously on the webhook thread, so reflect
         # the real outcome shortly after rather than assuming success.
         QTimer.singleShot(1300, self._refresh_webhook_status)
@@ -1327,14 +1408,20 @@ class MainWindow(QMainWindow):
     # -- periodic refresh --
 
     def _refresh_runtime_stats(self) -> None:
-        elapsed = int((datetime.now() - self._started_at).total_seconds())
+        stats = self.runtime.stats()
+
+        # Uptime of the agent, not of this window: the agent may have been
+        # collecting for hours before the GUI was reopened from the tray.
+        elapsed = stats["uptime"]
         hours, remainder = divmod(elapsed, 3600)
         minutes, seconds = divmod(remainder, 60)
-        self.side_uptime.setText(f"{hours}h {minutes}m {seconds}s" if hours else f"{minutes}m {seconds}s")
+        self.side_uptime.setText(
+            f"{hours}h {minutes}m {seconds}s" if hours else f"{minutes}m {seconds}s"
+        )
 
-        self.lbl_queue.setText(f"Queue Size:  {self.collector.queue_size}")
-        self.lbl_failed.setText(f"Failed Uploads:  {self.collector.uploads_failed}")
-        self.lbl_upload_pct.setText(f"{self.collector.success_rate}%")
+        self.lbl_queue.setText(f"Queue Size:  {stats['queue_size']}")
+        self.lbl_failed.setText(f"Failed Uploads:  {stats['uploads_failed']}")
+        self.lbl_upload_pct.setText(f"{stats['success_rate']}%")
 
         if self._last_upload is not None:
             ago = int((datetime.now() - self._last_upload).total_seconds())
@@ -1343,21 +1430,50 @@ class MainWindow(QMainWindow):
 
     # -- callbacks invoked from background threads: emit signals only --
 
-    def _handle_upload(self, when: datetime, ok: bool, message: str) -> None:
-        self.bridge.upload_result.emit(when, ok, message)
-
-    def _handle_registered(self, ok: bool, message: str) -> None:
-        self.bridge.registered.emit(ok, message)
-
-    def _handle_sample(self, payload: dict) -> None:
-        self.bridge.sample.emit(payload)
-
-    def _handle_webhook_event(self, event_type: str, command: str) -> None:
-        if event_type == "command_received":
-            self.bridge.command_received.emit(command, datetime.now().strftime("%H:%M:%S"))
+    def _on_runtime_event(self, event: str, payload: dict) -> None:
+        """Single entry point for everything the runtime reports. Runs on a
+        background thread, so it only emits queued Qt signals."""
+        if event == "sample":
+            self.bridge.sample.emit(payload)
+        elif event == "upload":
+            self.bridge.upload_result.emit(payload["when"], payload["ok"], payload["message"])
+        elif event == "registered":
+            self.bridge.registered.emit(payload["ok"], payload["message"])
+        elif event == "command" and payload.get("type") == "command_received":
+            self.bridge.command_received.emit(
+                payload["command"], datetime.now().strftime("%H:%M:%S")
+            )
 
     def _on_log_event(self, timestamp: datetime, level: str, event: str, message: str) -> None:
         self.bridge.log_line.emit(timestamp, level, event, message)
+
+    # -- state synchronisation --
+
+    def _refresh_from_runtime(self) -> None:
+        """Render the runtime's current state. Called when the window is
+        built and every time it is reopened from the tray, so a reattached
+        GUI never shows stale state."""
+        running = self.runtime.is_running
+        self._set_connected(running, announce=False)
+        self._refresh_webhook_status()
+
+        if self.runtime.last_sample:
+            self._on_sample(self.runtime.last_sample)
+
+        if self.runtime.last_upload_at:
+            self._last_upload = self.runtime.last_upload_at
+            self.lbl_last_upload.setText(
+                "Last Upload: " + self.runtime.last_upload_at.strftime("%I:%M:%S %p").lstrip("0")
+            )
+        if self.runtime.last_upload_ok is not None:
+            self._set_connection_label(self.runtime.last_upload_ok)
+
+        if self.runtime.last_command:
+            self.lbl_last_command.setText(
+                f"{self.runtime.last_command} at {self.runtime.last_command_at}"
+            )
+
+        self._refresh_runtime_stats()
 
     # -- slots on the GUI thread --
 
@@ -1397,6 +1513,12 @@ class MainWindow(QMainWindow):
             sub = "Active Sessions" if isinstance(sessions, list) else str(sessions)
             show("remote_desktop_connections", str(count), "", sub)
 
+        if "top_processes" in payload:
+            processes = payload["top_processes"] or []
+            self._render_top_processes(processes)
+            busiest = processes[0]["name"] if processes else "—"
+            show("top_processes", str(len(processes)), "", f"Busiest: {busiest}")
+
     def _on_upload_result(self, when: datetime, ok: bool, message: str) -> None:
         if ok:
             self._last_upload = when
@@ -1415,10 +1537,94 @@ class MainWindow(QMainWindow):
         self.log_view.append(timestamp, level, event, message)
         self.full_log.append(timestamp, level, event, message)
 
-    # ------------------------------------------------------------ misc --
+    # ------------------------------------------------- tray / lifetime --
+
+    def _build_tray(self) -> None:
+        self.tray = QSystemTrayIcon(self)
+        self.tray.setIcon(icons.icon("network", 32, BLUE))
+        self.tray.setToolTip("wIoT OS Agent")
+
+        menu = QMenu()
+        self.act_open = menu.addAction("Open wIoT Agent")
+        self.act_open.triggered.connect(self.show_from_tray)
+        menu.addSeparator()
+        self.act_start = menu.addAction("Start Agent")
+        self.act_start.triggered.connect(self._tray_start)
+        self.act_stop = menu.addAction("Stop Agent")
+        self.act_stop.triggered.connect(self._tray_stop)
+        menu.addSeparator()
+        self.act_exit = menu.addAction("Exit")
+        self.act_exit.triggered.connect(self._tray_exit)
+
+        self.tray.setContextMenu(menu)
+        self.tray.activated.connect(self._on_tray_activated)
+        self.tray.show()
+
+    def _on_tray_activated(self, reason) -> None:
+        if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick):
+            self.show_from_tray()
+
+    def show_from_tray(self) -> None:
+        """Reattach the window to the running agent and show current state."""
+        self._refresh_from_runtime()
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def _tray_start(self) -> None:
+        if self.runtime.start():
+            self._set_connected(True)
+
+    def _tray_stop(self) -> None:
+        if self.runtime.stop():
+            self._set_connected(False)
+
+    def _tray_exit(self) -> None:
+        if self.runtime.is_running:
+            answer = QMessageBox.question(
+                self,
+                "Exit wIoT Agent",
+                "The agent is still collecting telemetry.\n\n"
+                "Exit and stop the agent completely?",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
+            )
+            if answer != QMessageBox.Yes:
+                return
+        self._exiting = True
+        self.runtime.stop()
+        self.tray.hide()
+        QApplication.quit()
+
+    def _update_tray_state(self, running: bool) -> None:
+        self.act_start.setEnabled(not running)
+        self.act_stop.setEnabled(running)
+        self.tray.setToolTip(
+            f"wIoT OS Agent — {'running' if running else 'stopped'}"
+        )
 
     def closeEvent(self, event) -> None:
-        self._ticker.stop()
-        self.collector.stop()
-        self.webhook.stop()
-        super().closeEvent(event)
+        """Closing the window hides it; it never stops the agent.
+
+        Only "Exit" (tray menu) or "Stop Agent" end background work. Without
+        a system tray there is no way to get the window back, so there the
+        close must genuinely quit.
+        """
+        if self._exiting or not self.tray_available:
+            self._ticker.stop()
+            self.runtime.unsubscribe(self._on_runtime_event)
+            self.logger.unsubscribe(self._on_log_event)
+            self.runtime.shutdown()
+            super().closeEvent(event)
+            return
+
+        event.ignore()
+        self.hide()
+        if self.runtime.is_running:
+            self.logger.log("INFO", "Running in background", "GUI closed to system tray")
+            self.tray.showMessage(
+                "wIoT Agent",
+                "Still running in the background. Telemetry and webhook remain active.",
+                QSystemTrayIcon.Information,
+                4000,
+            )

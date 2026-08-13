@@ -15,6 +15,7 @@ from ping3 import ping
 
 import config
 import metric_catalog
+import process_monitor
 from logger import get_logger
 
 logger = get_logger()
@@ -37,33 +38,38 @@ async def get_memory_utilization() -> dict:
 
 
 async def get_running_threads() -> dict:
-    def _count() -> int:
-        total = 0
-        for proc in psutil.process_iter():
-            try:
-                total += proc.num_threads()
-            except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
-                # Process died or is protected mid-scan; skipping is correct.
-                continue
-        return total
-
-    return {"total_threads": await asyncio.to_thread(_count)}
+    # Shares the cached process scan with the other process-derived metrics.
+    snapshot = await asyncio.to_thread(process_monitor.get_snapshot)
+    return {"total_threads": snapshot.total_threads}
 
 
 async def get_running_applications() -> dict:
-    def _list() -> list[str]:
-        names = set()
-        for proc in psutil.process_iter(["name"]):
-            try:
-                name = proc.info["name"]
-                if name:
-                    names.add(name)
-            except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
-                continue
-        return sorted(names)
+    """User-facing applications, plus the raw OS process count.
 
-    apps = await asyncio.to_thread(_list)
-    return {"running_applications_count": len(apps), "running_applications": apps}
+    `running_applications_count` counts user-level applications (the original
+    meaning of the field); `process_count` is every process on the machine,
+    including OS infrastructure, so the two are no longer conflated.
+    """
+    snapshot = await asyncio.to_thread(process_monitor.get_snapshot)
+    return {
+        "running_applications_count": snapshot.application_count,
+        "running_applications": snapshot.application_names,
+        "process_count": snapshot.process_count,
+    }
+
+
+async def get_top_processes() -> dict:
+    """Highest-CPU processes, capped so telemetry documents stay small."""
+    snapshot = await asyncio.to_thread(process_monitor.get_snapshot)
+    limit = config.get_top_processes_limit()
+    top = await asyncio.to_thread(process_monitor.get_top_processes, snapshot, limit)
+    if snapshot.errors:
+        logger.log_throttled(
+            "WARNING",
+            "Process collection errors",
+            f"{snapshot.errors} process(es) could not be inspected",
+        )
+    return {"top_processes": top}
 
 
 async def get_network_response_time() -> dict:
@@ -80,9 +86,39 @@ async def get_network_response_time() -> dict:
     return {"network_latency_ms": round(latency * 1000, 2)}
 
 
+def _sessions_from_psutil() -> list[str] | str:
+    """Logged-in sessions via psutil — no external command required.
+
+    Used as the fallback when `query.exe` is missing (it is absent on Windows
+    Home and on trimmed images), so a missing optional tool degrades to a
+    working answer instead of "Unavailable" forever.
+    """
+    try:
+        users = psutil.users()
+    except (OSError, RuntimeError):
+        return "Unavailable"
+
+    sessions = []
+    for user in users:
+        host = (user.host or "").strip()
+        # A non-empty, non-local host means the session arrived over the
+        # network — that is what "remote desktop connection" means here.
+        remote = bool(host) and host not in ("localhost", "127.0.0.1", ":0")
+        label = f"{user.name}@{host}" if remote else f"{user.name} (local)"
+        sessions.append(label)
+    return sessions
+
+
 async def get_remote_desktop_connections() -> dict:
+    """Windows session detection with a psutil fallback.
+
+    Never raises: session information is optional telemetry, and losing it
+    must not fail the whole collection cycle.
+    """
     if platform.system() != "Windows":
-        return {"rdp_sessions": "Unavailable on this platform"}
+        # Kept working for completeness; the metric catalogue does not offer
+        # this metric off Windows, so it is normally never called here.
+        return {"rdp_sessions": await asyncio.to_thread(_sessions_from_psutil)}
 
     def _query():
         try:
@@ -93,11 +129,12 @@ async def get_remote_desktop_connections() -> dict:
         except subprocess.CalledProcessError:
             # Non-zero exit from `query user` means "no sessions", not a failure.
             return []
-        except FileNotFoundError:
-            logger.log("WARNING", "RDP sessions unavailable", "'query' command not found")
-            return "Unavailable"
+        except (FileNotFoundError, OSError):
+            # query.exe not present on this SKU — fall back rather than warn
+            # on every single collection cycle.
+            return _sessions_from_psutil()
         except subprocess.TimeoutExpired:
-            logger.log("WARNING", "RDP sessions unavailable", "'query user' timed out")
+            logger.log_throttled("WARNING", "RDP sessions unavailable", "'query user' timed out")
             return "Unavailable"
 
     return {"rdp_sessions": await asyncio.to_thread(_query)}
@@ -110,6 +147,7 @@ _ALL_METRIC_FUNCS = {
     "running_applications": get_running_applications,
     "network_response_time": get_network_response_time,
     "remote_desktop_connections": get_remote_desktop_connections,
+    "top_processes": get_top_processes,
 }
 
 # Payload fields each metric contributes — used to prove a disabled metric
@@ -118,9 +156,10 @@ _ALL_PAYLOAD_FIELDS = {
     "cpu_utilization": ("cpu_percent",),
     "memory_utilization": ("memory",),
     "running_threads": ("total_threads",),
-    "running_applications": ("running_applications_count", "running_applications"),
+    "running_applications": ("running_applications_count", "running_applications", "process_count"),
     "network_response_time": ("network_latency_ms",),
     "remote_desktop_connections": ("rdp_sessions",),
+    "top_processes": ("top_processes",),
 }
 
 # Platform-filtered: a metric unsupported here is not collectable at all, so
