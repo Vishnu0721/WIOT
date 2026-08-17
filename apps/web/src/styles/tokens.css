@@ -1,44 +1,46 @@
-/* wIoT portal — Agent-aligned light theme (visual tokens only) */
+/* wIoT portal — UniSup marketing theme (visual only) */
 
 :root {
-  /* Surfaces — clean white cards on soft cool gray (matches OS Agent) */
-  --color-bg: #f4f6f9;
+  /* Surfaces — white cards on pale slate (unisup.org) */
+  --color-bg: #f8fafc;
   --color-surface: #ffffff;
-  --color-surface-muted: #eef2f7;
+  --color-surface-muted: #f1f5f9;
   --color-border: #e2e8f0;
   --color-border-strong: #cbd5e1;
 
   /* Text */
   --color-text: #0f172a;
-  --color-text-muted: #64748b;
+  --color-text-muted: #475569;
   --color-text-subtle: #94a3b8;
 
-  /* Brand — clearer medium blue like Agent accents/toggles */
+  /* Brand — UniSup marketing blue */
   --color-brand: #2563eb;
   --color-brand-hover: #1d4ed8;
   --color-brand-soft: #eff6ff;
   --color-brand-soft-strong: #dbeafe;
 
-  /* Status */
-  --color-success: #16a34a;
-  --color-success-soft: #ecfdf3;
+  /* Status — emerald only for success, not brand */
+  --color-success: #10b981;
+  --color-success-soft: #ecfdf5;
   --color-warning: #ca8a04;
   --color-warning-soft: #fef9c3;
-  --color-danger: #dc2626;
+  --color-danger: #b91c1c;
   --color-danger-soft: #fef2f2;
   --color-info: #2563eb;
   --color-info-soft: #eff6ff;
+  --color-accent-indigo: #4f46e5;
 
-  /* Typography — modern sans for UI + titles (Agent look) */
-  --font-sans: 'Manrope', 'Segoe UI', sans-serif;
-  --font-display: 'Manrope', 'Segoe UI', sans-serif;
+  /* Type — Inter UI, Plus Jakarta display (UniSup login + marketing) */
+  --font-sans: 'Inter', ui-sans-serif, system-ui, sans-serif;
+  --font-display: 'Plus Jakarta Sans', 'Inter', sans-serif;
 
-  /* Layout — rounded cards like Agent (~8–12px) */
+  /* Shape — UniSup 8px tiles, 16px cards, pill CTAs */
   --radius-sm: 8px;
   --radius-md: 12px;
-  --radius-lg: 14px;
-  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04);
-  --shadow-md: 0 4px 16px rgba(15, 23, 42, 0.06);
+  --radius-lg: 16px;
+  --radius-full: 9999px;
+  --shadow-sm: 0 1px 2px rgba(11, 24, 48, 0.05);
+  --shadow-md: 0 10px 24px rgba(11, 24, 48, 0.08);
   --nav-width: 240px;
   --header-height: 64px;
   --space-1: 0.25rem;
@@ -73,7 +75,7 @@ body {
   margin: 0;
   font-family: var(--font-sans);
   font-size: 15px;
-  line-height: 1.5;
+  line-height: 1.6;
   color: var(--color-text);
   /* Flat light canvas (Agent-style) — no heavy atmospheric gradients */
   background: var(--color-bg);

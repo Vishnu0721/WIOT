@@ -9,10 +9,6 @@ import { LoginPage } from '@/pages/LoginPage'
 import { NotFoundPage } from '@/pages/NotFoundPage'
 import { ErrorBoundary } from '@/shared/ui/ErrorBoundary'
 
-const DashboardPage = lazy(async () => {
-  const module = await import('@/pages/DashboardPage')
-  return { default: module.DashboardPage }
-})
 const DevicesPage = lazy(async () => {
   const module = await import('@/pages/DevicesPage')
   return { default: module.DevicesPage }
@@ -63,11 +59,7 @@ export default function App() {
                 <Route element={<AppShell />}>
                   <Route
                     index
-                    element={
-                      <LazyPage>
-                        <DashboardPage />
-                      </LazyPage>
-                    }
+                    element={<Navigate to="/devices" replace />}
                   />
                   <Route
                     path="devices"

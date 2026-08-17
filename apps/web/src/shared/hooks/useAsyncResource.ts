@@ -21,6 +21,7 @@ interface UseAsyncResourceResult<T> {
   data: T | null
   meta: DataMeta | null
   isLoading: boolean
+  isRefreshing: boolean
   error: string | null
   reload: () => void
 }
@@ -36,9 +37,11 @@ export function useAsyncResource<T>(
 ): UseAsyncResourceResult<T> {
   const [state, setState] = useState<LoadState<T>>({ status: 'loading' })
   const [tick, setTick] = useState(0)
+  const [isRefreshing, setIsRefreshing] = useState(false)
   const loaderRef = useRef(loader)
   loaderRef.current = loader
   const hasLoadedOnceRef = useRef(false)
+  const requestIdRef = useRef(0)
 
   const depsKey = deps.map(String).join('|')
   const invalidateKey = (options.invalidateOn ?? []).join('|')
@@ -48,16 +51,19 @@ export function useAsyncResource<T>(
   }, [])
 
   useEffect(() => {
-    let cancelled = false
+    const requestId = ++requestIdRef.current
     const showLoading = !hasLoadedOnceRef.current
 
     async function run() {
       if (showLoading) {
         setState({ status: 'loading' })
+        setIsRefreshing(false)
+      } else {
+        setIsRefreshing(true)
       }
       try {
         const result = await loaderRef.current()
-        if (cancelled) return
+        if (requestId !== requestIdRef.current) return
         if (!result.ok) {
           setState({ status: 'error', message: result.error.message })
           return
@@ -65,18 +71,18 @@ export function useAsyncResource<T>(
         hasLoadedOnceRef.current = true
         setState({ status: 'success', data: result.data, meta: result.meta })
       } catch (error) {
-        if (cancelled) return
+        if (requestId !== requestIdRef.current) return
         const message =
           error instanceof Error ? error.message : 'Unexpected error occurred.'
         setState({ status: 'error', message })
+      } finally {
+        if (requestId === requestIdRef.current) {
+          setIsRefreshing(false)
+        }
       }
     }
 
     void run()
-
-    return () => {
-      cancelled = true
-    }
   }, [tick, depsKey])
 
   useEffect(() => {
@@ -102,6 +108,7 @@ export function useAsyncResource<T>(
     data: state.status === 'success' ? state.data : null,
     meta: state.status === 'success' ? (state.meta ?? null) : null,
     isLoading: state.status === 'loading' || state.status === 'idle',
+    isRefreshing,
     error: state.status === 'error' ? state.message : null,
     reload,
   }

@@ -37,9 +37,11 @@ export function DevicesPage() {
           <button
             type="button"
             className="btn btn--secondary"
-            onClick={query.reload}
+            disabled={query.isLoading || query.isRefreshing}
+            aria-busy={query.isRefreshing}
+            onClick={() => query.reload()}
           >
-            Refresh
+            {query.isRefreshing ? 'Refreshing…' : 'Refresh'}
           </button>
         }
       />

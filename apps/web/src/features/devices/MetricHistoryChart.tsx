@@ -63,9 +63,9 @@ export function MetricHistoryChart({ samples }: MetricHistoryChartProps) {
     <div className="chart-wrap">
       <ResponsiveContainer width="100%" height="100%">
         <LineChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-          <CartesianGrid stroke="#d5dde5" strokeDasharray="3 3" />
-          <XAxis dataKey="time" tick={{ fill: '#5b6b7a', fontSize: 11 }} />
-          <YAxis tick={{ fill: '#5b6b7a', fontSize: 11 }} />
+          <CartesianGrid stroke="#dbe3ef" strokeDasharray="3 3" />
+          <XAxis dataKey="time" tick={{ fill: '#64748b', fontSize: 11 }} />
+          <YAxis tick={{ fill: '#64748b', fontSize: 11 }} />
           <Tooltip />
           <Legend />
           <Line
@@ -80,7 +80,7 @@ export function MetricHistoryChart({ samples }: MetricHistoryChartProps) {
             type="monotone"
             dataKey="memory"
             name="Memory %"
-            stroke="#5a7aa8"
+            stroke="#64748b"
             strokeWidth={2}
             dot={false}
           />
@@ -88,7 +88,7 @@ export function MetricHistoryChart({ samples }: MetricHistoryChartProps) {
             type="monotone"
             dataKey="latency"
             name="Latency ms"
-            stroke="#9a6700"
+            stroke="#514ff0"
             strokeWidth={2}
             dot={false}
           />

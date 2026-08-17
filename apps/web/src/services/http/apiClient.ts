@@ -71,9 +71,11 @@ export class ApiClient {
     }
 
     try {
+      const method = (init.method ?? 'GET').toUpperCase()
       const response = await fetch(`${this.baseUrl}${path}`, {
         ...init,
         headers,
+        ...(init.cache == null && method === 'GET' ? { cache: 'no-store' as RequestCache } : {}),
       })
       const payload = (await response.json().catch(() => null)) as ApiPayload<T> | null
 

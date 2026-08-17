@@ -12,7 +12,7 @@ export function LoginPage() {
   const [submitting, setSubmitting] = useState(false)
 
   const redirectTo =
-    (location.state as { from?: string } | null)?.from ?? '/'
+    (location.state as { from?: string } | null)?.from ?? '/devices'
 
   if (isLoading) {
     return (
