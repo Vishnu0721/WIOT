@@ -148,3 +148,7 @@ export class HttpAuthService implements IAuthService {
 export function getStoredAccessToken(): string | null {
   return readStoredSession()?.token ?? null
 }
+
+export function clearStoredSession(): void {
+  writeSession(null)
+}

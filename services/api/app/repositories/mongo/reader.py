@@ -3,13 +3,19 @@
 from __future__ import annotations
 
 import logging
+import threading
 from datetime import datetime, timezone
 from typing import Any
 
+from pymongo import ASCENDING, DESCENDING
 from pymongo.errors import PyMongoError
 
 from app.config import Settings, get_settings
-from app.repositories.mongo.client import get_telemetry_collection, is_mongo_configured
+from app.repositories.mongo.client import (
+    ensure_index,
+    get_telemetry_collection,
+    is_mongo_configured,
+)
 from app.repositories.mongo.mapper import (
     as_utc,
     derive_status,
@@ -20,6 +26,70 @@ from app.repositories.mongo.mapper import (
 from app.schemas import DeviceOut, MetricSampleOut, RunningAppOut
 
 logger = logging.getLogger("wiot.api.mongo.devices")
+
+_indexes_ready = False
+_LATEST_CAP = 40
+_HISTORY_CAP = 2500
+_LIST_MAX_TIME_MS = 12_000
+
+
+class _SingleFlight:
+    """Coalesce concurrent identical work onto one in-flight call."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._flight: _Flight | None = None
+
+    def do(self, fn):  # type: ignore[no-untyped-def]
+        with self._lock:
+            if self._flight is not None:
+                flight = self._flight
+                wait = True
+            else:
+                flight = _Flight()
+                self._flight = flight
+                wait = False
+        if wait:
+            flight.event.wait()
+            if flight.error is not None:
+                raise flight.error
+            return flight.value
+        try:
+            flight.value = fn()
+            return flight.value
+        except BaseException as exc:
+            flight.error = exc
+            raise
+        finally:
+            flight.event.set()
+            with self._lock:
+                if self._flight is flight:
+                    self._flight = None
+
+
+class _Flight:
+    def __init__(self) -> None:
+        self.event = threading.Event()
+        self.value: Any = None
+        self.error: BaseException | None = None
+
+
+_list_devices_flight = _SingleFlight()
+
+
+def _ensure_telemetry_indexes(settings: Settings) -> None:
+    global _indexes_ready
+    if _indexes_ready:
+        return
+    collection = get_telemetry_collection(settings)
+    try:
+        ensure_index(collection, [("timestamp", DESCENDING)])
+        ensure_index(collection, [("device_name", ASCENDING), ("timestamp", DESCENDING)])
+        ensure_index(collection, [("device_id", ASCENDING), ("timestamp", DESCENDING)])
+        ensure_index(collection, [("hostname", ASCENDING), ("timestamp", DESCENDING)])
+        _indexes_ready = True
+    except PyMongoError as exc:
+        logger.warning("Could not ensure telemetry indexes: %s", exc)
 
 # Prefer device_name, then device_id, then hostname (P2 dual-schema).
 _DEVICE_KEY_EXPR: dict[str, Any] = {
@@ -134,27 +204,38 @@ class MongoTelemetryReader:
         return is_mongo_configured(self._settings)
 
     def list_devices(self) -> list[DeviceOut]:
+        _ensure_telemetry_indexes(self._settings)
+        devices = _list_devices_flight.do(self._list_devices_uncached)
+        return list(devices)
+
+    def _list_devices_uncached(self) -> list[DeviceOut]:
         collection = get_telemetry_collection(self._settings)
+        # Sort on stored timestamp first so Atlas can use an index. Computed
+        # `_sortTs` sorts cannot; they get slower as the running agent writes.
         pipeline: list[dict[str, Any]] = [
+            {"$sort": {"timestamp": -1}},
             {
                 "$addFields": {
                     "_deviceKey": _DEVICE_KEY_EXPR,
-                    "_sortTs": _SORT_TS_EXPR,
                 }
             },
             {
                 "$match": {
                     "_deviceKey": {"$type": "string", "$ne": ""},
-                    "_sortTs": {"$ne": None},
                 }
             },
-            {"$sort": {"_sortTs": -1}},
             {"$group": {"_id": "$_deviceKey", "doc": {"$first": "$$ROOT"}}},
             {"$replaceRoot": {"newRoot": "$doc"}},
             {"$sort": {"_deviceKey": 1}},
         ]
         try:
-            docs = list(collection.aggregate(pipeline))
+            docs = list(
+                collection.aggregate(
+                    pipeline,
+                    allowDiskUse=True,
+                    maxTimeMS=_LIST_MAX_TIME_MS,
+                )
+            )
         except PyMongoError as exc:
             logger.exception("Mongo list_devices failed: %s", exc)
             raise
@@ -167,21 +248,25 @@ class MongoTelemetryReader:
         devices.sort(key=lambda d: d.name.lower())
         return devices
 
-    def get_device(self, device_id: str) -> DeviceOut | None:
+    def _latest_matching_docs(self, device_id: str, *, limit: int) -> list[dict[str, Any]]:
         collection = get_telemetry_collection(self._settings)
+        _ensure_telemetry_indexes(self._settings)
+        docs = list(
+            collection.find(_identity_filter(device_id))
+            .sort("timestamp", -1)
+            .limit(limit)
+        )
+        docs.sort(key=lambda d: as_utc(d.get("timestamp")), reverse=True)
+        return docs
+
+    def get_device(self, device_id: str) -> DeviceOut | None:
         try:
-            docs = list(
-                collection.find(_identity_filter(device_id)).limit(500)
-            )
+            docs = self._latest_matching_docs(device_id, limit=_LATEST_CAP)
         except PyMongoError as exc:
             logger.exception("Mongo get_device failed: %s", exc)
             raise
         if not docs:
             return None
-        docs.sort(
-            key=lambda d: as_utc(d.get("timestamp")),
-            reverse=True,
-        )
         return map_telemetry_doc_to_device(docs[0])
 
     def list_history(self, device_id: str, *, since: datetime) -> list[MetricSampleOut]:
@@ -193,9 +278,11 @@ class MongoTelemetryReader:
         collection = get_telemetry_collection(self._settings)
         since_utc = _ensure_utc(since)
         try:
-            # Per-device volume is small today; cap to keep the path bounded.
+            _ensure_telemetry_indexes(self._settings)
             docs = list(
-                collection.find(_identity_filter(device_id)).limit(5000)
+                collection.find(_identity_filter(device_id))
+                .sort("timestamp", -1)
+                .limit(_HISTORY_CAP)
             )
         except PyMongoError as exc:
             logger.exception("Mongo list_history failed: %s", exc)
@@ -243,20 +330,13 @@ class MongoTelemetryReader:
         return int(result.deleted_count)
 
     def get_running_apps(self, device_id: str) -> list[RunningAppOut]:
-        collection = get_telemetry_collection(self._settings)
         try:
-            docs = list(
-                collection.find(_identity_filter(device_id)).limit(500)
-            )
+            docs = self._latest_matching_docs(device_id, limit=_LATEST_CAP)
         except PyMongoError as exc:
             logger.exception("Mongo get_running_apps failed: %s", exc)
             raise
         if not docs:
             return []
-        docs.sort(
-            key=lambda d: as_utc(d.get("timestamp")),
-            reverse=True,
-        )
         return map_doc_to_running_apps(docs[0])
 
     def fleet_diagnostics(self) -> dict[str, Any]:

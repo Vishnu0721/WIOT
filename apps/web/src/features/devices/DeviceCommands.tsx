@@ -102,7 +102,7 @@ export function DeviceCommands({ device }: DeviceCommandsProps) {
   const historyQuery = useAsyncResource(
     () => devices.listCommands(device.id),
     [devices, device.id],
-    { invalidateOn: ['device'] },
+    { invalidateOn: ['commands'] },
   )
 
   if (!canCommand) {
@@ -118,7 +118,7 @@ export function DeviceCommands({ device }: DeviceCommandsProps) {
 
     if (!result.ok) {
       setError(result.error.message)
-      invalidateResources('device')
+      invalidateResources('commands')
       return
     }
 
@@ -127,7 +127,7 @@ export function DeviceCommands({ device }: DeviceCommandsProps) {
     setMessage(
       note ? `“${title}” → ${status}. ${note}` : `“${title}” → ${status}.`,
     )
-    invalidateResources('device')
+    invalidateResources('commands')
   }
 
   async function sendRestart() {
@@ -174,7 +174,7 @@ export function DeviceCommands({ device }: DeviceCommandsProps) {
       return
     }
     setMessage(`Removed ${label} from portal history.`)
-    invalidateResources('device')
+    invalidateResources('commands')
   }
 
   const recent = (historyQuery.data ?? []).slice(0, 8)

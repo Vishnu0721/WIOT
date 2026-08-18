@@ -135,7 +135,11 @@ Portal/admin:
 { "type": "restart" }
 ```
 
-Delivered as `{ "command": "restart", "device_id": "<WIOT-…>" }`.
+Delivered as `{ "command": "restart", "device_id": "<WIOT-…>", "command_id": "<portal-cmd-id>" }`.
+
+The agent should treat `command_id` as optional and **ignore a duplicate id** (portal retries only connection failures, not timeouts).
+
+`webhook_url` in Mongo should be the listener **base** (`http://127.0.0.1:5000`) **or** already include `/command`. The portal posts to `/command` once — it will not produce `/command/command`.
 
 ### OTA update
 
@@ -148,7 +152,7 @@ Delivered as `{ "command": "restart", "device_id": "<WIOT-…>" }`.
 }
 ```
 
-Delivered as agent `ota_update` with `version` / `url` / `sha256`.
+Delivered as agent `ota_update` with `version` / `url` / `sha256` and optional `command_id`.
 
 Requirements:
 
@@ -166,7 +170,7 @@ Agent OTA remains **stage-only** (does not auto-install) per osagent guardrails.
 { "type": "rdp_reset" }
 ```
 
-Delivered as `{ "command": "rdp_reset", "device_id": "<WIOT-…>" }`.
+Delivered as `{ "command": "rdp_reset", "device_id": "<WIOT-…>", "command_id": "<portal-cmd-id>" }`.
 
 **Teammate action required:** add `rdp_reset` to the OS agent `ALLOWED_COMMANDS` / validators and implement a safe Windows RDP listener reset. Until then the agent returns 403 and the portal shows that rejection.
 
@@ -184,7 +188,10 @@ Memory mode (no Mongo): command stays `queued` locally only.
 ### Phase 0 verify (before blaming the UI)
 
 1. `GET /api/v1/diagnostics/fleet` (admin JWT) — notes should show registry rows with `webhook_url`.
-2. From the **API host**, `POST` to `{webhook_url}/command` must be reachable (not a remote-unreachable agent `localhost` unless API runs on that same PC).
+2. From the **API host**, `POST` to the resolved command URL must be reachable.
+   - Registry `webhook_url` of `http://127.0.0.1:5000` → `POST http://127.0.0.1:5000/command`
+   - Registry `webhook_url` of `http://127.0.0.1:5000/command` → same URL (not doubled)
+   - `localhost` only works when the portal API runs on that same PC.
 3. Align tokens: agent `WEBHOOK_AUTH_TOKEN` ↔ portal `WIOT_WEBHOOK_AUTH_TOKEN` (see `services/api/.env.example`).
 4. Agents should send stable **`device_name`** on every telemetry upload (see Required naming above).
 

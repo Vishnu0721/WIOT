@@ -185,6 +185,7 @@ class CommandService:
             command_type=payload.type,
             settings=self._settings,
             ota=ota,
+            command_id=saved.id,
         )
 
         if not delivery.ok:

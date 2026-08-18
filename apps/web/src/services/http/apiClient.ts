@@ -1,6 +1,8 @@
 import { fail, ok, type DataMeta, type ServiceResponse } from '@/domain/types'
 
 const DEFAULT_BASE = 'http://127.0.0.1:8000'
+const GET_TIMEOUT_MS = 15_000
+const MUTATION_TIMEOUT_MS = 45_000
 
 /**
  * API base URL.
@@ -23,6 +25,22 @@ export function getApiBaseUrl(): string {
 export function isApiModeEnabled(): boolean {
   const flag = String(import.meta.env.VITE_USE_API ?? '').toLowerCase()
   return flag === 'true' || flag === '1' || flag === 'yes'
+}
+
+type UnauthorizedListener = () => void
+const unauthorizedListeners = new Set<UnauthorizedListener>()
+
+export function onUnauthorized(listener: UnauthorizedListener): () => void {
+  unauthorizedListeners.add(listener)
+  return () => {
+    unauthorizedListeners.delete(listener)
+  }
+}
+
+function emitUnauthorized(): void {
+  for (const listener of unauthorizedListeners) {
+    listener()
+  }
 }
 
 interface ApiErrorBody {
@@ -48,9 +66,20 @@ function normalizeMeta(meta: DataMeta | null | undefined): DataMeta | undefined 
   }
 }
 
+function timeoutFor(path: string, method: string): number {
+  if (method === 'GET' || method === 'HEAD') return GET_TIMEOUT_MS
+  if (path.includes('/commands')) return MUTATION_TIMEOUT_MS
+  return MUTATION_TIMEOUT_MS
+}
+
+function isAbortError(error: unknown): boolean {
+  return error instanceof Error && error.name === 'AbortError'
+}
+
 export class ApiClient {
   private readonly baseUrl: string
   private readonly getToken: () => string | null
+  private readonly inflight = new Map<string, Promise<ServiceResponse<unknown>>>()
 
   constructor(getToken: () => string | null = () => null, baseUrl = getApiBaseUrl()) {
     this.baseUrl = baseUrl
@@ -61,6 +90,31 @@ export class ApiClient {
     path: string,
     init: RequestInit = {},
   ): Promise<ServiceResponse<T>> {
+    const method = (init.method ?? 'GET').toUpperCase()
+    if (method === 'GET' && !init.signal) {
+      const existing = this.inflight.get(path)
+      if (existing) {
+        return existing as Promise<ServiceResponse<T>>
+      }
+    }
+
+    const pending = this.send<T>(path, method, init)
+    if (method === 'GET' && !init.signal) {
+      this.inflight.set(path, pending as Promise<ServiceResponse<unknown>>)
+      void pending.finally(() => {
+        if (this.inflight.get(path) === pending) {
+          this.inflight.delete(path)
+        }
+      })
+    }
+    return pending
+  }
+
+  private async send<T>(
+    path: string,
+    method: string,
+    init: RequestInit,
+  ): Promise<ServiceResponse<T>> {
     const headers = new Headers(init.headers)
     if (!headers.has('Content-Type') && init.body) {
       headers.set('Content-Type', 'application/json')
@@ -70,14 +124,36 @@ export class ApiClient {
       headers.set('Authorization', `Bearer ${token}`)
     }
 
+    const controller = new AbortController()
+    const timer = globalThis.setTimeout(
+      () => controller.abort(),
+      timeoutFor(path, method),
+    )
+    if (init.signal) {
+      if (init.signal.aborted) {
+        controller.abort()
+      } else {
+        init.signal.addEventListener('abort', () => controller.abort(), {
+          once: true,
+        })
+      }
+    }
+
     try {
-      const method = (init.method ?? 'GET').toUpperCase()
       const response = await fetch(`${this.baseUrl}${path}`, {
         ...init,
+        method,
         headers,
-        ...(init.cache == null && method === 'GET' ? { cache: 'no-store' as RequestCache } : {}),
+        signal: controller.signal,
+        ...(init.cache == null && method === 'GET'
+          ? { cache: 'no-store' as RequestCache }
+          : {}),
       })
       const payload = (await response.json().catch(() => null)) as ApiPayload<T> | null
+
+      if (response.status === 401 && !path.includes('/auth/login')) {
+        emitUnauthorized()
+      }
 
       if (!response.ok) {
         if (isErrorPayload(payload)) {
@@ -95,9 +171,14 @@ export class ApiClient {
 
       return ok(payload.data, normalizeMeta(payload.meta))
     } catch (error) {
+      if (isAbortError(error)) {
+        return fail('NETWORK_ERROR', 'Request timed out. Try again.')
+      }
       const message =
         error instanceof Error ? error.message : 'Network request failed'
       return fail('NETWORK_ERROR', message)
+    } finally {
+      globalThis.clearTimeout(timer)
     }
   }
 }

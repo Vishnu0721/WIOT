@@ -11,6 +11,7 @@ import logging
 import re
 import shutil
 import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal, TypeVar
@@ -27,6 +28,33 @@ CacheOrigin = Literal["live"]
 
 _lock = threading.Lock()
 _SAFE = re.compile(r"[^a-zA-Z0-9._-]+")
+_last_write_warn = 0.0
+_WRITE_WARN_EVERY = 60.0
+
+
+def _warn_write(relative: str, exc: OSError) -> None:
+    global _last_write_warn
+    now = time.monotonic()
+    if now - _last_write_warn < _WRITE_WARN_EVERY:
+        return
+    _last_write_warn = now
+    logger.warning("Local cache write failed (%s): %s", relative, exc)
+
+
+def _commit_cache_file(tmp: Path, dest: Path) -> None:
+    """Replace dest with tmp. OneDrive often denies os.replace on the dest file."""
+    try:
+        tmp.replace(dest)
+        return
+    except OSError as exc:
+        winerr = getattr(exc, "winerror", None)
+        if winerr not in (5, 32):
+            raise
+        dest.write_bytes(tmp.read_bytes())
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def _now_iso() -> str:
@@ -99,9 +127,9 @@ class LocalFleetCache:
             text = json.dumps(envelope, default=str, separators=(",", ":"))
             with _lock:
                 tmp.write_text(text, encoding="utf-8")
-                tmp.replace(path)
+                _commit_cache_file(tmp, path)
         except OSError as exc:
-            logger.warning("Local cache write failed (%s): %s", relative, exc)
+            _warn_write(relative, exc)
 
     def read_json(self, relative: str) -> tuple[Any, datetime | None] | None:
         """Return payload only if this file is a live Atlas snapshot."""

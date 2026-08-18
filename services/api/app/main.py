@@ -12,6 +12,7 @@ from app.config import get_settings
 from app.errors import AppError, app_error_handler, error_body, http_error_handler
 from app.realtime.publisher import shutdown_realtime_publisher
 from app.repositories.mongo.client import close_mongo_client, is_mongo_configured
+from app.services.agent_webhook import close_agent_webhook_client
 from app.routers import (
     alerts,
     assistant,
@@ -57,6 +58,7 @@ async def lifespan(_app: FastAPI):
             except (TimeoutError, asyncio.CancelledError):
                 evaluator_task.cancel()
         close_mongo_client()
+        close_agent_webhook_client()
         shutdown_realtime_publisher()
         logger.info("wIoT API shutdown complete")
 

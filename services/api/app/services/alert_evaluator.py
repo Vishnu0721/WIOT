@@ -99,6 +99,7 @@ class AlertEvaluator:
         self._streaks = MongoCepStreakRepository(self._settings)
         # Process-local fallback if streak persistence fails mid-cycle.
         self._streak_fallback: dict[tuple[str, str], int] = {}
+        self._logged_no_rules = False
 
     def _read_streak(self, device_id: str, rule_id: str) -> int:
         key = (device_id, rule_id)
@@ -123,13 +124,21 @@ class AlertEvaluator:
         try:
             self._rules.ensure_defaults()
             rules = self._rules.list_rules(enabled_only=True)
-            devices = self._devices.list_devices()
         except PyMongoError as exc:
             logger.warning("Alert eval skipped (load failed): %s", exc)
             return 0
 
         if not rules:
-            logger.warning("Alert eval skipped — no enabled CEP rules")
+            if not self._logged_no_rules:
+                logger.info("CEP evaluator idle — no enabled rules")
+                self._logged_no_rules = True
+            return 0
+        self._logged_no_rules = False
+
+        try:
+            devices = self._devices.list_devices()
+        except PyMongoError as exc:
+            logger.warning("Alert eval skipped (load failed): %s", exc)
             return 0
 
         now = datetime.now(timezone.utc)

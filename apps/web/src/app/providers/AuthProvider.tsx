@@ -8,6 +8,8 @@ import {
 import type { AuthSession, LoginCredentials, UserRole } from '@/domain/types'
 import { useServices } from '@/app/providers/useServices'
 import { AuthContext, type AuthContextValue } from '@/app/providers/AuthContext'
+import { onUnauthorized } from '@/services/http/apiClient'
+import { clearStoredSession } from '@/services/http/HttpAuthService'
 
 interface AuthProviderProps {
   children: ReactNode
@@ -40,6 +42,13 @@ export function AuthProvider({ children }: AuthProviderProps) {
       cancelled = true
     }
   }, [auth])
+
+  useEffect(() => {
+    return onUnauthorized(() => {
+      clearStoredSession()
+      setSession(null)
+    })
+  }, [])
 
   const login = useCallback(
     async (credentials: LoginCredentials) => {

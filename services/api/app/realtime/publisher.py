@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import logging
+import threading
+import time
 from typing import Any
 
 import httpx
@@ -19,6 +21,10 @@ ALLOWED_EVENTS = frozenset(
     }
 )
 
+# After a timeout/unreachable realtime service, skip notifies so command
+# delivery and fleet reads are not blocked 1.5s per event.
+_CIRCUIT_SECONDS = 20.0
+
 
 class RealtimePublisher:
     """
@@ -29,6 +35,9 @@ class RealtimePublisher:
     def __init__(self, settings: Settings | None = None) -> None:
         self._settings = settings or get_settings()
         self._client: httpx.Client | None = None
+        self._lock = threading.Lock()
+        self._down_until = 0.0
+        self._logged_down = False
 
     @property
     def enabled(self) -> bool:
@@ -67,6 +76,11 @@ class RealtimePublisher:
         if not self.enabled or not events:
             return
 
+        now = time.monotonic()
+        with self._lock:
+            if now < self._down_until:
+                return
+
         normalized: list[dict[str, Any]] = []
         for item in events:
             event_name = str(item.get("event", ""))
@@ -97,13 +111,28 @@ class RealtimePublisher:
         try:
             response = self._get_client().post(url, json=body, headers=headers)
             if response.status_code >= 400:
-                logger.warning(
-                    "Realtime notify failed (%s): %s",
-                    response.status_code,
-                    response.text[:300],
+                self._open_circuit(
+                    f"HTTP {response.status_code}: {response.text[:200]}"
                 )
+                return
+            with self._lock:
+                self._down_until = 0.0
+                self._logged_down = False
         except Exception as exc:  # noqa: BLE001 — never break API writes
-            logger.warning("Realtime notify error: %s", exc)
+            self._open_circuit(str(exc))
+
+    def _open_circuit(self, reason: str) -> None:
+        with self._lock:
+            self._down_until = time.monotonic() + _CIRCUIT_SECONDS
+            first = not self._logged_down
+            self._logged_down = True
+        if first:
+            logger.warning(
+                "Realtime notify failed (%s). Pausing notifies for %.0fs so "
+                "API requests are not blocked.",
+                reason,
+                _CIRCUIT_SECONDS,
+            )
 
 
 _publisher: RealtimePublisher | None = None

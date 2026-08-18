@@ -4,25 +4,31 @@ Matches the osagent contract:
   POST {webhook_url}/command
   Header: X-Auth-Token (optional if agent has WEBHOOK_AUTH_TOKEN unset)
   Body:
-    restart:    { "command": "restart", "device_id": "…" }
-    ota:        { "command": "ota_update", "device_id": "…", "version", "url", "sha256" }
-    rdp_reset:  { "command": "rdp_reset", "device_id": "…" }
+    restart:    { "command": "restart", "device_id": "…", "command_id": "…" }
+    ota:        { "command": "ota_update", "device_id": "…", "command_id", "version", "url", "sha256" }
+    rdp_reset:  { "command": "rdp_reset", "device_id": "…", "command_id": "…" }
                 (agent must allow-list rdp_reset — may 403 until teammate ships it)
+
+`command_id` is additive so the agent can ignore duplicate deliveries. Do not retry
+after the POST may have reached the agent (timeouts are not retried).
 """
 
 from __future__ import annotations
 
 import logging
 import re
+import threading
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlparse
 
 import httpx
+from pymongo import ASCENDING
 from pymongo.errors import PyMongoError
 
 from app.config import Settings, get_settings
 from app.repositories.mongo.client import (
+    ensure_index,
     get_devices_collection,
     get_telemetry_collection,
     is_mongo_configured,
@@ -34,6 +40,11 @@ logger = logging.getLogger("wiot.api.agent_webhook")
 
 _OTA_VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
 _OTA_SHA256_RE = re.compile(r"^[a-fA-F0-9]{64}$")
+_LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
+_http_client: httpx.Client | None = None
+_http_lock = threading.Lock()
+_registry_indexes_ready = False
 
 
 @dataclass(frozen=True)
@@ -55,6 +66,28 @@ class AgentDeliveryResult:
     status_code: int | None
     message: str
     agent_body: dict[str, Any] | None = None
+
+
+def _normalize_webhook_base(url: str) -> str:
+    return url.strip().rstrip("/")
+
+
+def webhook_command_url(base: str) -> str:
+    """Build POST URL. Agents that already stored …/command are not doubled."""
+    cleaned = _normalize_webhook_base(base)
+    if cleaned.lower().endswith("/command"):
+        return cleaned
+    return f"{cleaned}/command"
+
+
+def webhook_url_is_usable(url: str) -> bool:
+    parsed = urlparse(url)
+    return parsed.scheme in {"http", "https"} and bool(parsed.hostname)
+
+
+def webhook_host_is_loopback(url: str) -> bool:
+    host = (urlparse(url).hostname or "").lower()
+    return host in _LOOPBACK_HOSTS
 
 
 def validate_ota_package(
@@ -100,8 +133,37 @@ def _portal_type_to_agent_command(command_type: CommandType) -> str | None:
     return None
 
 
-def _normalize_webhook_base(url: str) -> str:
-    return url.strip().rstrip("/")
+def _ensure_registry_indexes(settings: Settings) -> None:
+    global _registry_indexes_ready
+    if _registry_indexes_ready:
+        return
+    try:
+        devices = get_devices_collection(settings)
+        ensure_index(devices, [("device_id", ASCENDING)])
+        ensure_index(devices, [("hostname", ASCENDING)])
+        ensure_index(devices, [("device_name", ASCENDING)])
+        _registry_indexes_ready = True
+    except PyMongoError as exc:
+        logger.warning("Could not ensure devices registry indexes: %s", exc)
+
+
+def _get_http_client() -> httpx.Client:
+    global _http_client
+    with _http_lock:
+        if _http_client is None or _http_client.is_closed:
+            _http_client = httpx.Client(
+                follow_redirects=False,
+                limits=httpx.Limits(max_connections=8, max_keepalive_connections=4),
+            )
+        return _http_client
+
+
+def close_agent_webhook_client() -> None:
+    global _http_client
+    with _http_lock:
+        if _http_client is not None and not _http_client.is_closed:
+            _http_client.close()
+        _http_client = None
 
 
 def resolve_agent_webhook_target(
@@ -113,14 +175,16 @@ def resolve_agent_webhook_target(
     if not is_mongo_configured(cfg):
         return None
 
+    _ensure_registry_indexes(cfg)
+    wanted = portal_device_id.strip()
     try:
         devices = get_devices_collection(cfg)
         doc = devices.find_one(
             {
                 "$or": [
-                    {"device_id": portal_device_id},
-                    {"hostname": portal_device_id},
-                    {"device_name": portal_device_id},
+                    {"device_id": wanted},
+                    {"hostname": wanted},
+                    {"device_name": wanted},
                 ]
             }
         )
@@ -128,7 +192,9 @@ def resolve_agent_webhook_target(
             # Portal rows are often keyed by device_name; registry by WIOT-uuid.
             telemetry = get_telemetry_collection(cfg)
             samples = list(
-                telemetry.find(identity_filter(portal_device_id)).limit(50)
+                telemetry.find(identity_filter(wanted))
+                .sort("timestamp", -1)
+                .limit(50)
             )
             agent_ids: list[str] = []
             for sample in samples:
@@ -153,6 +219,13 @@ def resolve_agent_webhook_target(
     agent_device_id = str(doc.get("device_id") or "").strip()
     if not webhook_url or not agent_device_id:
         return None
+    if not webhook_url_is_usable(webhook_url):
+        logger.warning(
+            "Ignoring unusable webhook_url for %s: %s",
+            agent_device_id,
+            webhook_url,
+        )
+        return None
     return AgentWebhookTarget(agent_device_id=agent_device_id, webhook_url=webhook_url)
 
 
@@ -162,6 +235,7 @@ def deliver_command_to_agent(
     command_type: CommandType,
     settings: Settings | None = None,
     ota: OtaPackage | None = None,
+    command_id: str | None = None,
 ) -> AgentDeliveryResult:
     """POST the command to the registered agent webhook listener."""
     cfg = settings or get_settings()
@@ -195,7 +269,7 @@ def deliver_command_to_agent(
             ),
         )
 
-    url = f"{target.webhook_url}/command"
+    url = webhook_command_url(target.webhook_url)
     headers: dict[str, str] = {"Content-Type": "application/json"}
     token = cfg.resolved_webhook_auth_token
     if token:
@@ -205,6 +279,8 @@ def deliver_command_to_agent(
         "command": agent_command,
         "device_id": target.agent_device_id,
     }
+    if command_id:
+        payload["command_id"] = command_id
     if command_type == CommandType.OTA and ota is not None:
         payload.update(
             {
@@ -214,15 +290,38 @@ def deliver_command_to_agent(
             }
         )
 
-    try:
-        with httpx.Client(timeout=cfg.agent_webhook_timeout_seconds) as client:
-            response = client.post(url, json=payload, headers=headers)
-    except httpx.HTTPError as exc:
-        logger.warning("Agent webhook unreachable at %s: %s", url, exc)
+    timeout = httpx.Timeout(cfg.agent_webhook_timeout_seconds, connect=3.0)
+    client = _get_http_client()
+    response: httpx.Response | None = None
+    last_error: httpx.HTTPError | None = None
+    # Retry connect failures only. Timeouts after send are not retried —
+    # the agent may already be running the command.
+    for attempt in range(2):
+        try:
+            response = client.post(url, json=payload, headers=headers, timeout=timeout)
+            last_error = None
+            break
+        except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+            last_error = exc
+            if attempt == 0:
+                logger.warning("Agent webhook connect failed, retrying once: %s", exc)
+                continue
+        except httpx.HTTPError as exc:
+            last_error = exc
+            break
+
+    if response is None:
+        logger.warning("Agent webhook unreachable at %s: %s", url, last_error)
+        extra = ""
+        if webhook_host_is_loopback(url):
+            extra = (
+                " The registered URL is localhost — that only works when the "
+                "portal API runs on the same machine as the agent."
+            )
         return AgentDeliveryResult(
             ok=False,
             status_code=None,
-            message=f"Could not reach agent webhook at {url}: {exc}",
+            message=f"Could not reach agent webhook at {url}: {last_error}.{extra}".strip(),
         )
 
     body: dict[str, Any] | None

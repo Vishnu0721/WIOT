@@ -19,7 +19,10 @@
 - Start scripts refuse busy ports instead of silent bind failures
 - Command delivery: Restart / OTA / RDP POST to registered `devices.webhook_url`
 - Fleet diagnostics notes include webhook registry readiness (`devices` collection)
-- Durable `portal_users`, `portal_commands`, `cep_streaks` when Mongo is configured
+- Realtime notify uses a 20s circuit breaker so a down socket service does not stall commands
+- Fleet disk cache survives OneDrive file locks (in-place overwrite + rate-limited warnings)
+- Device registry index ensure ignores an existing unique `device_id` index
+- Portal HTTP client: GET coalescing, request timeouts, 401 clears the session
 
 ## Stable run order
 1. `.\scripts\start-api.ps1`

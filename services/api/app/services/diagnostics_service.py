@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from urllib.parse import urlparse
+
 from pymongo.errors import PyMongoError
 
 from app.config import Settings, get_settings
@@ -12,6 +14,10 @@ from app.repositories.mongo.client import (
 )
 from app.repositories.mongo.reader import MongoTelemetryReader
 from app.schemas import FleetDeviceDiagOut, FleetDiagnosticsOut
+from app.services.agent_webhook import (
+    webhook_command_url,
+    webhook_host_is_loopback,
+)
 
 
 class DiagnosticsService:
@@ -64,6 +70,34 @@ class DiagnosticsService:
                 else "unset — OK only if the agent also has WEBHOOK_AUTH_TOKEN empty."
             )
         )
+
+        try:
+            sample = devices.find_one(
+                {"webhook_url": {"$type": "string", "$ne": ""}},
+                {"webhook_url": 1, "device_id": 1},
+            )
+        except PyMongoError:
+            sample = None
+        if sample:
+            raw_url = str(sample.get("webhook_url") or "").strip()
+            posted = webhook_command_url(raw_url)
+            notes.append(f"Sample command POST URL: {posted}")
+            if raw_url.rstrip("/").lower().endswith("/command"):
+                notes.append(
+                    "A registry webhook_url already ends with /command — "
+                    "the portal posts to that path as-is (does not append /command again)."
+                )
+            if webhook_host_is_loopback(raw_url):
+                notes.append(
+                    "A registered webhook_url uses localhost — delivery only works "
+                    "when the portal API runs on the same machine as the agent."
+                )
+            host = urlparse(raw_url).hostname
+            if host:
+                notes.append(
+                    f"Agent must listen on the host in webhook_url ({host}) "
+                    "and allow-list restart / ota_update / rdp_reset as needed."
+                )
         return notes
 
     def fleet(self) -> FleetDiagnosticsOut:

@@ -9,7 +9,7 @@ from typing import Any
 
 from pymongo import MongoClient
 from pymongo.collection import Collection
-from pymongo.errors import PyMongoError
+from pymongo.errors import OperationFailure, PyMongoError
 
 from app.config import Settings
 
@@ -17,6 +17,21 @@ logger = logging.getLogger("wiot.api.mongo")
 
 _client: MongoClient | None = None
 _client_lock = threading.Lock()
+
+# IndexOptionsConflict (85) / IndexKeySpecsConflict (86): same name, different options.
+# Treat as success when Atlas already has a usable index (e.g. unique device_id).
+_INDEX_ALREADY_OK = {85, 86}
+
+
+def ensure_index(collection: Collection, keys: list[tuple[str, int]], **kwargs: Any) -> None:
+    """Create an index; ignore conflicts when an equivalent index already exists."""
+    try:
+        collection.create_index(keys, **kwargs)
+    except OperationFailure as exc:
+        if exc.code in _INDEX_ALREADY_OK:
+            logger.info("Leaving existing Mongo index in place for %s", keys)
+            return
+        raise
 
 _IP_HINT = (
     "MongoDB Atlas blocked this connection (often Network Access / IP allowlist). "
