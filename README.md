@@ -5,10 +5,23 @@ stores it locally in SQLite, and ships it to a FastAPI backend which owns all
 MongoDB Atlas access. It also hosts a guarded webhook so the platform can run
 approved commands on the device.
 
-**End-user experience:** receive `wIoT Agent.exe`, open it, click **Start
-Agent**. Everything else — device identity, enrollment, token issuance,
-secure token storage, database creation — happens automatically. No Python,
-no pip, no SQLite install, no MongoDB, no manually generated tokens.
+**End-user experience: run the executable. That is the whole procedure.**
+
+```
+User receives wIoT Agent.exe (+ .env from the operator)
+        ↓
+Opens it
+        ↓
+Agent generates its device ID, enrolls, receives its own token,
+stores it with DPAPI, creates its local database, and starts collecting
+        ↓
+Closes the window → agent keeps running in the system tray
+```
+
+No Python, no pip, no SQLite install, no MongoDB, no manually generated
+token, and no button to press — collection starts on launch (`auto_start`,
+on by default). Start/Stop remain in the window and the tray for when
+someone wants manual control.
 
 ## Architecture
 
@@ -329,8 +342,78 @@ first document would report 0% everywhere). Values are divided by the logical
 CPU count so they are comparable with system CPU.
 
 `AccessDenied`, `NoSuchProcess` and `ZombieProcess` are handled per process;
-an unreadable process is skipped, never fatal. `running_applications_count`
-counts user-level applications, `process_count` counts all OS processes.
+an unreadable process is skipped, never fatal.
+
+### What reaches MongoDB
+
+Every running application is sent **with its own metrics**, not just its
+name, alongside the busiest processes and the system-wide figures:
+
+```json
+{
+  "cpu_percent": 24.6,
+  "memory": {"total": 16868499456, "used": 12473487360,
+             "available": 4395012096, "percent": 73.9},
+  "total_threads": 4274,
+  "running_applications_count": 229,
+  "process_count": 339,
+  "running_applications": [
+    {"name": "chrome.exe", "pid": 1234, "cpu_percent": 12.5,
+     "memory_percent": 3.2, "memory_rss_mb": 512.4,
+     "memory_vms_mb": 890.1, "threads": 18, "status": "running"}
+  ],
+  "top_processes": [
+    {"name": "chrome.exe", "pid": 1234, "cpu_percent": 12.5, "...": "..."}
+  ],
+  "network_latency_ms": 28.4,
+  "rdp_sessions": []
+}
+```
+
+- `running_applications` — one object per user application, busiest first,
+  capped by `applications_limit` (default 200, max 500).
+- `top_processes` — busiest processes of any kind, capped by
+  `top_processes_limit` (default 10, max 50).
+- `running_applications_count` is the true total even when the list is
+  truncated; `process_count` includes OS infrastructure.
+
+Executable paths, usernames and command lines are deliberately **not**
+uploaded — they identify people and add nothing to capacity monitoring.
+
+Agents that sent `running_applications` as a list of names are still
+accepted, so a mixed fleet keeps working.
+
+### Storage cost — read before lowering the interval
+
+A full sample with 200 applications measures **~35 KB**. Per device:
+
+| Interval | Per device per day |
+|---|---|
+| 5 s | ~585 MB |
+| 30 s | ~98 MB |
+| 60 s (default) | ~49 MB |
+
+An Atlas free tier is 512 MB **total**, so a 5-second interval fills it in
+under a day with one device. New installs default to 60 s; existing installs
+keep whatever is already in `config.json`. Lower `applications_limit` for
+detail on fewer applications, or raise the interval — both live in
+`config.json`.
+
+## Unattended Operation
+
+The deployed agent needs no interaction:
+
+| Setting | Default | Effect |
+|---|---|---|
+| `auto_start` | `true` | Begins collecting as soon as the app opens |
+| `start_with_os` | `false` | Relaunches the agent when the user signs in |
+
+`start_with_os` is off by default because it writes a per-user login entry
+(`HKCU\…\CurrentVersion\Run` on Windows, `~/.config/autostart/` on Linux) —
+persistence should be a deliberate choice, not a side effect of opening the
+app once. Turn it on from the tray menu → **Settings**, or set it in
+`config.json`. It applies to the packaged executable only; a source checkout
+has no stable path worth registering.
 
 ## Webhook — Remote Commands
 

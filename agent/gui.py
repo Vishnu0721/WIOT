@@ -37,6 +37,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+import autostart
 import config
 import device_identity
 import enrollment
@@ -222,7 +223,7 @@ class SettingsDialog(QDialog):
     """Server URL and enrollment code — set once, so kept out of the main
     window to keep it minimal. Reached from the tray menu."""
 
-    def __init__(self, server_url: str, enrollment_code: str, parent=None):
+    def __init__(self, server_url: str, enrollment_code: str, start_with_os: bool, parent=None):
         super().__init__(parent)
         self.setWindowTitle("wIoT Agent — Settings")
         self.setMinimumWidth(460)
@@ -267,13 +268,32 @@ class SettingsDialog(QDialog):
         layout.addWidget(identity)
 
         layout.addSpacing(8)
+        startup_row = QHBoxLayout()
+        startup_label = QLabel("Start automatically when I sign in")
+        startup_row.addWidget(startup_label)
+        startup_row.addStretch()
+        self.toggle_startup = ToggleSwitch()
+        self.toggle_startup.setChecked(start_with_os)
+        self.toggle_startup.setEnabled(autostart.is_supported())
+        startup_row.addWidget(self.toggle_startup)
+        layout.addLayout(startup_row)
+        if not autostart.is_supported():
+            unsupported = QLabel("Available in the packaged agent only.")
+            unsupported.setObjectName("hint")
+            layout.addWidget(unsupported)
+
+        layout.addSpacing(8)
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
 
-    def values(self) -> tuple[str, str]:
-        return self.edit_url.text().strip(), self.edit_code.text().strip()
+    def values(self) -> tuple[str, str, bool]:
+        return (
+            self.edit_url.text().strip(),
+            self.edit_code.text().strip(),
+            self.toggle_startup.isChecked(),
+        )
 
 
 class SignalBridge(QObject):
@@ -507,11 +527,16 @@ class MainWindow(QMainWindow):
         self.logger.log("INFO", "Device ID copied to clipboard")
 
     def _open_settings(self) -> None:
-        dialog = SettingsDialog(self.cfg["server_url"], config.get_enrollment_code(), self)
+        dialog = SettingsDialog(
+            self.cfg["server_url"],
+            config.get_enrollment_code(),
+            bool(self.cfg.get("start_with_os", False)),
+            self,
+        )
         if dialog.exec() != QDialog.Accepted:
             return
 
-        url, code = dialog.values()
+        url, code, start_with_os = dialog.values()
         try:
             url = telemetry_client.validate_server_url(url)
         except ValueError as e:
@@ -520,7 +545,9 @@ class MainWindow(QMainWindow):
 
         self.cfg["server_url"] = url
         self.cfg["enrollment_code"] = code
+        self.cfg["start_with_os"] = start_with_os
         self.runtime.apply_config(self.cfg)
+        autostart.apply(start_with_os)
         self.logger.log("INFO", "Settings saved", url)
 
     def _tray_exit(self) -> None:
@@ -569,6 +596,17 @@ class MainWindow(QMainWindow):
             )
 
     # ---------------------------------------------------------- handlers --
+
+    def start_agent_automatically(self) -> None:
+        """Begin collecting without the user clicking anything.
+
+        Used at launch for the deployed agent. Silent when it cannot start —
+        the reason is already in the Output log and the status label.
+        """
+        if self.runtime.is_running:
+            return
+        self.logger.log("INFO", "Starting automatically")
+        self._on_start()
 
     def _on_start(self) -> None:
         if self.runtime.is_running:

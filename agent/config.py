@@ -59,14 +59,32 @@ PING_TARGET_HOST = os.getenv("PING_TARGET_HOST", "8.8.8.8")
 DEFAULT_TOP_PROCESSES_LIMIT = 10
 MAX_TOP_PROCESSES_LIMIT = 50
 
+# How many applications are uploaded per sample, busiest first. A typical
+# desktop runs 150-250 user applications; the cap exists so one unusual
+# machine cannot produce enormous telemetry documents.
+DEFAULT_APPLICATIONS_LIMIT = 200
+MAX_APPLICATIONS_LIMIT = 500
+
 DEFAULT_CONFIG = {
     # Only metrics this platform actually supports — on Linux there is no
     # Remote Desktop Connections entry at all.
     "enabled_metrics": {key: True for key in metric_catalog.SUPPORTED_METRIC_KEYS},
-    "collection_interval": 5,
+    # 60s for a fresh install. A full sample carries every running
+    # application with its own metrics (~35 KB); at a 5s interval that is
+    # ~585 MB per device per day, which fills an Atlas free tier in under a
+    # day. Existing installs keep whatever is already in config.json.
+    "collection_interval": 60,
     "server_url": ENV_SERVER_URL,
     "webhook_url": "http://localhost:5000",
     "top_processes_limit": DEFAULT_TOP_PROCESSES_LIMIT,
+    "applications_limit": DEFAULT_APPLICATIONS_LIMIT,
+    # The deployed agent is meant to run unattended: opening it starts
+    # collection, so the end user only has to run the executable.
+    "auto_start": True,
+    # Relaunch at login. Off by default — it writes a persistence entry to
+    # the OS, which should be a deliberate choice, not a side effect of
+    # opening the app once.
+    "start_with_os": False,
     # Consumed once during first-run enrollment, then cleared. Never a
     # long-lived credential and never the device token.
     "enrollment_code": "",
@@ -123,6 +141,16 @@ def get_top_processes_limit() -> int:
     except (TypeError, ValueError):
         return DEFAULT_TOP_PROCESSES_LIMIT
     return max(1, min(value, MAX_TOP_PROCESSES_LIMIT))
+
+
+def get_applications_limit() -> int:
+    """How many applications to upload per sample. Bounded so a hand-edited
+    config cannot produce enormous telemetry documents."""
+    try:
+        value = int(load_config().get("applications_limit", DEFAULT_APPLICATIONS_LIMIT))
+    except (TypeError, ValueError):
+        return DEFAULT_APPLICATIONS_LIMIT
+    return max(1, min(value, MAX_APPLICATIONS_LIMIT))
 
 
 def get_enrollment_code() -> str:

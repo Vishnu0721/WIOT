@@ -59,8 +59,8 @@ class MemoryUsage(BaseModel):
 
 
 class ProcessInfo(BaseModel):
-    """One entry of `top_processes`. Extra keys are allowed so a newer agent
-    can add process attributes without a backend deploy."""
+    """One process or application with its metrics. Extra keys are allowed so
+    a newer agent can add attributes without a backend deploy."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -86,7 +86,10 @@ class TelemetryIn(BaseModel):
     memory: MemoryUsage | None = None
     total_threads: int | None = None
     running_applications_count: int | None = None
-    running_applications: list[str] | None = None
+    # Agents send one object per application (name, pid, CPU, memory,
+    # threads). The bare-name form is still accepted so documents written by
+    # older agents remain valid and a mixed fleet keeps working.
+    running_applications: list[ProcessInfo] | list[str] | None = None
     network_latency_ms: float | None = None
     rdp_sessions: Any | None = None
 
@@ -103,6 +106,15 @@ class TelemetryIn(BaseModel):
         to push an unbounded process list into the database."""
         if value is not None and len(value) > 100:
             raise ValueError("top_processes may contain at most 100 entries")
+        return value
+
+    @field_validator("running_applications")
+    @classmethod
+    def _cap_applications(cls, value):
+        # Matches MAX_APPLICATIONS_LIMIT on the agent, enforced again here
+        # because the server cannot trust a client-side bound.
+        if value is not None and len(value) > 500:
+            raise ValueError("running_applications may contain at most 500 entries")
         return value
 
 

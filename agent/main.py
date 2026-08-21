@@ -14,8 +14,10 @@ from pathlib import Path
 # sibling agent modules identically.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from PySide6.QtCore import QTimer  # noqa: E402
 from PySide6.QtWidgets import QApplication, QMessageBox, QSystemTrayIcon  # noqa: E402
 
+import autostart  # noqa: E402
 import single_instance  # noqa: E402
 from gui import MainWindow  # noqa: E402
 from runtime import get_runtime  # noqa: E402
@@ -61,6 +63,15 @@ def main() -> None:
         )
 
     window.show()
+
+    # A deployed agent should need no interaction beyond running it: enroll
+    # (first run only) and begin collecting. Deferred so the window is
+    # painted first — enrollment makes a network call, and the user should
+    # see "Registering…" rather than a frozen window.
+    if runtime.cfg.get("auto_start", True):
+        QTimer.singleShot(400, window.start_agent_automatically)
+
+    autostart.apply(bool(runtime.cfg.get("start_with_os", False)))
 
     exit_code = app.exec()
     runtime.shutdown()

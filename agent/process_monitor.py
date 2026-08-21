@@ -248,22 +248,38 @@ class ProcessSampler:
             except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, OSError):
                 continue
 
+    @staticmethod
+    def _uploadable(row: dict) -> dict:
+        """The subset of a process row worth sending to the backend.
+
+        Deliberately excludes the executable path and username: they are
+        personally identifying and add nothing to capacity monitoring.
+        """
+        return {
+            "name": row["name"],
+            "pid": row["pid"],
+            "cpu_percent": row["cpu_percent"],
+            "memory_percent": row["memory_percent"],
+            "memory_rss_mb": row["memory_rss_mb"],
+            "memory_vms_mb": row["memory_vms_mb"],
+            "threads": row["threads"],
+            "status": row["status"],
+        }
+
     def top_processes(self, snapshot: ProcessSnapshot, limit: int) -> list[dict]:
         """Highest-CPU processes, trimmed to the fields worth uploading."""
-        top = []
-        for row in snapshot.processes:
-            if len(top) >= limit:
-                break
-            top.append({
-                "name": row["name"],
-                "pid": row["pid"],
-                "cpu_percent": row["cpu_percent"],
-                "memory_percent": row["memory_percent"],
-                "memory_rss_mb": row["memory_rss_mb"],
-                "threads": row["threads"],
-                "status": row["status"],
-            })
-        return top
+        return [self._uploadable(row) for row in snapshot.processes[:limit]]
+
+    def applications(self, snapshot: ProcessSnapshot, limit: int) -> list[dict]:
+        """Every user-facing application with its own metrics.
+
+        `snapshot.processes` is already sorted by CPU, so truncating at
+        `limit` keeps the busiest applications rather than an arbitrary set.
+        OS infrastructure is excluded — it is still counted in
+        `process_count`, but it is not an "application".
+        """
+        rows = [row for row in snapshot.processes if row["is_application"]]
+        return [self._uploadable(row) for row in rows[:limit]]
 
 
 # Process-wide sampler: the CPU baseline must persist across collection
@@ -277,6 +293,10 @@ def get_snapshot(force: bool = False) -> ProcessSnapshot:
 
 def get_top_processes(snapshot: ProcessSnapshot, limit: int = 10) -> list[dict]:
     return _sampler.top_processes(snapshot, limit)
+
+
+def get_applications(snapshot: ProcessSnapshot, limit: int = 200) -> list[dict]:
+    return _sampler.applications(snapshot, limit)
 
 
 def prime() -> None:

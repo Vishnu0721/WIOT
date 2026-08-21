@@ -44,16 +44,33 @@ async def get_running_threads() -> dict:
 
 
 async def get_running_applications() -> dict:
-    """User-facing applications, plus the raw OS process count.
+    """Every running application with its own metrics, plus the counts.
 
-    `running_applications_count` counts user-level applications (the original
-    meaning of the field); `process_count` is every process on the machine,
-    including OS infrastructure, so the two are no longer conflated.
+    `running_applications` carries one object per application — name, pid,
+    CPU, memory and thread count — rather than a bare name, so the central
+    database can answer "what was this machine actually running, and what was
+    it costing?" and not merely "what was open".
+
+    `running_applications_count` counts user-level applications;
+    `process_count` is every process on the machine including OS
+    infrastructure, so the two are never conflated.
     """
     snapshot = await asyncio.to_thread(process_monitor.get_snapshot)
+    limit = config.get_applications_limit()
+    applications = await asyncio.to_thread(process_monitor.get_applications, snapshot, limit)
+
+    if snapshot.application_count > limit:
+        logger.log_throttled(
+            "INFO",
+            "Application list truncated",
+            f"Reporting the {limit} busiest of {snapshot.application_count} applications "
+            "(raise applications_limit in config.json to send more)",
+            interval=300.0,
+        )
+
     return {
         "running_applications_count": snapshot.application_count,
-        "running_applications": snapshot.application_names,
+        "running_applications": applications,
         "process_count": snapshot.process_count,
     }
 
