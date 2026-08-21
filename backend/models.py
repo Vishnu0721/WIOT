@@ -29,6 +29,28 @@ class DeviceRegistration(BaseModel):
     _check_id = field_validator("device_id")(_validate_device_id)
 
 
+class EnrollmentRequest(BaseModel):
+    """First contact from a device that has no token yet."""
+
+    device_id: str
+    enrollment_code: str = Field(min_length=1)
+    hostname: str = ""
+    platform: str = ""
+    agent_version: str = ""
+    webhook_url: str = ""
+
+    _check_id = field_validator("device_id")(_validate_device_id)
+
+
+class EnrollmentCodeRequest(BaseModel):
+    """Admin request to mint or revoke an enrollment code."""
+
+    code: str = ""
+    max_uses: int = Field(default=1, ge=1, le=1000)
+    ttl_hours: int = Field(default=24, ge=1, le=8760)
+    note: str = ""
+
+
 class MemoryUsage(BaseModel):
     total: int | None = None
     used: int | None = None

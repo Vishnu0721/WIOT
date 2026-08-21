@@ -1,9 +1,20 @@
-"""Device authentication.
+"""Authentication.
 
-Agents present a shared device token as `Authorization: Bearer <token>`.
-Tokens are read from backend/.env only — never hardcoded here.
+Two kinds of caller:
+
+* **Devices** present a per-device token issued at enrollment. Only the
+  SHA-256 hash of that token is stored, so a database dump cannot be replayed
+  against the API. Lookup is by hash, which both authenticates the caller and
+  identifies which device it is.
+* **Administrators** present ADMIN_TOKEN (backend/.env) to mint and revoke
+  enrollment codes.
+
+Plain SHA-256 is the right primitive here: these are 256-bit values from
+`secrets.token_urlsafe(32)`, not user-chosen passwords, so there is no
+dictionary to attack and a slow KDF would only add latency to every request.
 """
 
+import hashlib
 import os
 import secrets
 from pathlib import Path
@@ -11,16 +22,21 @@ from pathlib import Path
 from dotenv import load_dotenv
 from fastapi import Header, HTTPException, status
 
+from backend import database
+
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
 
-
-def _load_tokens() -> set[str]:
-    raw = os.getenv("DEVICE_TOKENS", "")
-    return {token.strip() for token in raw.split(",") if token.strip()}
+ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "")
 
 
-DEVICE_TOKENS = _load_tokens()
+def hash_token(token: str) -> str:
+    """Stable hash used for both storage and lookup."""
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def new_token() -> str:
+    return secrets.token_urlsafe(32)
 
 
 def _extract_bearer(authorization: str | None) -> str:
@@ -31,7 +47,7 @@ def _extract_bearer(authorization: str | None) -> str:
             headers={"WWW-Authenticate": "Bearer"},
         )
     scheme, _, token = authorization.partition(" ")
-    if scheme.lower() != "bearer" or not token:
+    if scheme.lower() != "bearer" or not token.strip():
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Authorization header must be 'Bearer <token>'",
@@ -40,26 +56,52 @@ def _extract_bearer(authorization: str | None) -> str:
     return token.strip()
 
 
-async def require_device_token(authorization: str | None = Header(default=None)) -> str:
-    """FastAPI dependency: validate the caller's device token.
+async def require_device(authorization: str | None = Header(default=None)) -> dict:
+    """FastAPI dependency: authenticate a device and return its record.
 
-    Comparison is constant-time so a wrong token cannot be recovered by
-    timing the response.
+    Returns the device document so routes can compare the authenticated
+    identity against the device_id in the request body — one device must not
+    be able to write telemetry or receive commands as another.
     """
     token = _extract_bearer(authorization)
 
-    if not DEVICE_TOKENS:
+    try:
+        device = await database.devices().find_one({"token_hash": hash_token(token)})
+    except Exception as e:  # noqa: BLE001 - DB outage must not read as "bad token"
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="No DEVICE_TOKENS configured on the server",
+            detail=f"Database unavailable: {e}",
+        ) from e
+
+    if device is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid device token",
+            headers={"WWW-Authenticate": "Bearer"},
         )
 
-    for known in DEVICE_TOKENS:
-        if secrets.compare_digest(token, known):
-            return token
+    if device.get("token_status") == "revoked":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This device has been revoked",
+        )
 
-    raise HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Invalid device token",
-        headers={"WWW-Authenticate": "Bearer"},
-    )
+    return device
+
+
+async def require_admin(authorization: str | None = Header(default=None)) -> str:
+    """FastAPI dependency for enrollment-code management."""
+    token = _extract_bearer(authorization)
+
+    if not ADMIN_TOKEN:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="No ADMIN_TOKEN configured on the server",
+        )
+    if not secrets.compare_digest(token, ADMIN_TOKEN):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid admin token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return token

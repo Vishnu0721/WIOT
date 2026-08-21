@@ -9,7 +9,7 @@ payload so the agent can refuse anything not addressed to it.
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, status
 
-from backend.auth import require_device_token
+from backend.auth import require_admin
 from backend.models import CommandIn
 from backend.services import telemetry_service
 
@@ -22,8 +22,13 @@ FORWARD_TIMEOUT = 20.0
 async def send_command(
     device_id: str,
     command: CommandIn,
-    _token: str = Depends(require_device_token),
+    _admin: str = Depends(require_admin),
 ):
+    """Dispatch a command to one device.
+
+    Admin-authenticated: commands are issued by the platform, not by devices,
+    so a device's own token must not be able to drive other machines.
+    """
     try:
         device = await telemetry_service.get_device(device_id)
     except Exception as e:  # noqa: BLE001

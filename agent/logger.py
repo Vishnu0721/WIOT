@@ -64,6 +64,24 @@ class ActivityLogger:
                 cls._instance = instance
         return cls._instance
 
+    @staticmethod
+    def _persist(timestamp: datetime, level: str, line: str) -> None:
+        """Mirror the activity log into SQLite so history survives a restart.
+
+        Imported lazily to keep the module import order simple, and wrapped
+        because logging must never be able to take the agent down. Callers
+        never pass secrets to log() — tokens are reported as "the token is
+        missing/invalid", never by value — so nothing sensitive lands here.
+        """
+        try:
+            import local_db
+
+            store = local_db.get_store()
+            if store.is_ready:
+                store.log_activity(timestamp.isoformat(), level, line)
+        except Exception:  # noqa: BLE001
+            pass
+
     def subscribe(self, callback) -> None:
         """callback(timestamp: datetime, level: str, event: str, message: str)"""
         with self._sub_lock:
@@ -101,6 +119,7 @@ class ActivityLogger:
         timestamp = datetime.now()
         line = f"{event}: {message}" if message else event
         getattr(_file_logger, level.lower(), _file_logger.info)(line)
+        self._persist(timestamp, level, line)
 
         with self._sub_lock:
             subscribers = list(self._subscribers)

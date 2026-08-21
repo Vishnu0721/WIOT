@@ -44,6 +44,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="wIoT Backend", version=API_VERSION, lifespan=lifespan)
 
 app.include_router(devices.router)
+app.include_router(devices.codes_router)
 app.include_router(telemetry.router)
 app.include_router(commands.router)
 

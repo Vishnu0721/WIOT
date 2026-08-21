@@ -11,23 +11,23 @@ database driver and no MongoDB connection string.
 
 import asyncio
 import threading
-from collections import deque
 from datetime import datetime, timezone
 
+import local_db
 import metrics
 import process_monitor
 from device_identity import get_device_id
 from logger import get_logger
+from local_db import MAX_LOCAL_TELEMETRY
 from telemetry_client import TelemetryClient
 
 logger = get_logger()
 
-# Samples collected while the backend is unreachable are spooled in memory
-# and replayed once it returns, so an outage costs no telemetry. The spool is
-# bounded: an agent that cannot reach its backend for hours must not grow
-# until it exhausts memory, so the oldest samples are dropped first.
-MAX_SPOOLED = 500
-FLUSH_PER_TICK = 20
+# Undelivered telemetry lives in SQLite, not memory, so it survives a
+# restart of the agent or of Windows. Uploads go out oldest-first in bounded
+# batches so catching up after an outage never stalls live collection.
+UPLOAD_BATCH = 25
+FLUSH_BATCHES_PER_TICK = 4
 
 
 class TelemetryCollector:
@@ -42,8 +42,8 @@ class TelemetryCollector:
         self._enabled_metrics: dict = {}
         self._webhook_url = ""
         self._registered = False
-        self._spool: deque[dict] = deque()
         self._last_failure = ""
+        self.store = local_db.get_store()
 
         # Upload counters, read by the dashboard. Plain int reads/writes are
         # atomic under CPython, so the GUI can poll these without a lock.
@@ -57,8 +57,8 @@ class TelemetryCollector:
 
     @property
     def queue_size(self) -> int:
-        """Samples waiting to be delivered because the backend was down."""
-        return len(self._spool)
+        """Samples on disk still waiting to be delivered."""
+        return self.store.counts()["pending"]
 
     @property
     def success_rate(self) -> int:
@@ -175,26 +175,28 @@ class TelemetryCollector:
         if self.on_sample:
             self.on_sample(dict(payload))
 
-        result = await self.client.send_telemetry(payload)
+        # Durably record the sample *before* attempting to send it. If the
+        # process dies mid-upload the sample is still on disk and will be
+        # retried; nothing is ever only in memory.
+        row_id = await asyncio.to_thread(self.store.save_telemetry, payload)
+        if row_id is None:
+            logger.log_throttled(
+                "ERROR", "Local storage unavailable", self.store.last_error or "could not save sample"
+            )
+
+        result = await self._upload_pending()
         when = datetime.now()
 
         if result.ok:
-            self.uploads_ok += 1
-            had_backlog = bool(self._spool)
             if self._last_failure:
                 # Recovery is worth a line even though routine successes are
                 # throttled; re-arm the throttles for the next outage.
                 logger.log("INFO", "Backend reachable again")
                 logger.reset_throttle()
                 self._last_failure = ""
-            logger.log_throttled("INFO", "Telemetry uploaded successfully", interval=30.0)
-            await self._flush_spool(had_backlog)
         else:
-            self.uploads_failed += 1
             with self._lock:
                 self._registered = False
-            self._spool_payload(payload)
-
             event = "Configuration error" if result.config_error else "Backend unavailable"
             if result.message != self._last_failure:
                 # First occurrence of a new problem always logs; repeats of
@@ -204,46 +206,84 @@ class TelemetryCollector:
             else:
                 logger.log_throttled("ERROR", event, result.message, interval=60.0)
 
+        await asyncio.to_thread(self._enforce_retention)
+
         if self.on_upload:
             self.on_upload(when, result.ok, result.message)
 
-    def _spool_payload(self, payload: dict) -> None:
-        """Hold an undelivered sample for replay once the backend returns."""
-        dropped = 0
-        while len(self._spool) >= MAX_SPOOLED:
-            self._spool.popleft()
-            dropped += 1
-        self._spool.append(payload)
+    async def _upload_pending(self):
+        """Send unsent samples oldest-first, marking each uploaded only after
+        the backend confirms it.
 
-        if dropped:
-            logger.log(
-                "WARNING",
-                "Telemetry buffer full",
-                f"Discarded {dropped} oldest sample(s); {len(self._spool)} buffered",
-            )
-        else:
-            logger.log("INFO", "Telemetry buffered for retry", f"{len(self._spool)} pending")
+        Returns the result of the last attempt so the caller can report the
+        current connection state.
+        """
+        from telemetry_client import TelemetryResult
 
-    async def _flush_spool(self, had_backlog: bool = True) -> None:
-        """Replay spooled samples oldest-first, a bounded batch per tick so
-        catching up never stalls live collection."""
+        last = TelemetryResult(True, None, "ok")
         sent = 0
-        while self._spool and sent < FLUSH_PER_TICK and not self._stop_event.is_set():
-            payload = self._spool[0]
-            result = await self.client.send_telemetry(payload)
-            if not result.ok:
-                # Backend went away again; keep the rest for the next tick.
-                logger.log_throttled("WARNING", "Buffered telemetry retry paused", result.message)
-                return
-            self._spool.popleft()
-            sent += 1
+        had_backlog = False
 
-        if sent and had_backlog:
-            logger.log(
+        for _ in range(FLUSH_BATCHES_PER_TICK):
+            if self._stop_event.is_set():
+                break
+            batch = await asyncio.to_thread(self.store.pending, UPLOAD_BATCH)
+            if not batch:
+                break
+            if len(batch) > 1:
+                had_backlog = True
+
+            delivered: list[int] = []
+            for row_id, payload in batch:
+                if self._stop_event.is_set():
+                    break
+                result = await self.client.send_telemetry(payload)
+                last = result
+                if not result.ok:
+                    # Stop at the first failure: the backend is down or the
+                    # token is bad, and hammering it with the rest helps
+                    # nobody. Everything undelivered stays uploaded = 0.
+                    await asyncio.to_thread(self.store.mark_attempted, [row_id])
+                    self.uploads_failed += 1
+                    break
+                delivered.append(row_id)
+                self.uploads_ok += 1
+
+            if delivered:
+                await asyncio.to_thread(self.store.mark_uploaded, delivered)
+                sent += len(delivered)
+            if not last.ok or len(batch) < UPLOAD_BATCH:
+                break
+
+        if sent:
+            if had_backlog:
+                pending = await asyncio.to_thread(self.store.counts)
+                logger.log(
+                    "INFO",
+                    "Telemetry retry succeeded",
+                    f"Delivered {sent} stored sample(s); {pending['pending']} still pending",
+                )
+            else:
+                logger.log_throttled("INFO", "Telemetry uploaded successfully", interval=30.0)
+        return last
+
+    def _enforce_retention(self) -> None:
+        removed_uploaded, removed_unsent = self.store.prune(MAX_LOCAL_TELEMETRY)
+        if removed_unsent:
+            # Dropping unsent telemetry is data loss; say so plainly.
+            logger.log_throttled(
+                "WARNING",
+                "Local telemetry limit reached",
+                f"Discarded {removed_unsent} unsent sample(s) to stay within "
+                f"{MAX_LOCAL_TELEMETRY} rows",
+                interval=300.0,
+            )
+        elif removed_uploaded:
+            logger.log_throttled(
                 "INFO",
-                "Telemetry retry succeeded",
-                f"Delivered {sent} buffered sample(s); "
-                + (f"{len(self._spool)} still pending" if self._spool else "buffer empty"),
+                "Local telemetry pruned",
+                f"Removed {removed_uploaded} already-uploaded sample(s)",
+                interval=300.0,
             )
 
     async def _interruptible_sleep(self) -> None:

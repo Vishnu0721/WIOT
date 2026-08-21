@@ -11,11 +11,14 @@ single_instance.py ensures exactly one process — together that guarantees a
 device never runs two telemetry loops or two webhook servers.
 """
 
+import asyncio
 import threading
 from datetime import datetime
 
 import collector as collector_module
 import config
+import enrollment
+import local_db
 import process_monitor
 import webhook as webhook_module
 from logger import get_logger
@@ -29,6 +32,20 @@ class AgentRuntime:
     def __init__(self) -> None:
         self._lock = threading.RLock()
         self.cfg = config.load_config()
+        self.status = "stopped"
+
+        # Local storage comes up before anything can produce telemetry, so a
+        # sample is never collected with nowhere durable to put it.
+        self.store = local_db.get_store()
+        if self.store.initialize():
+            counts = self.store.counts()
+            logger.log(
+                "INFO",
+                "Local database ready",
+                f"{local_db.DB_PATH.name}: {counts['pending']} pending, {counts['total']} stored",
+            )
+        else:
+            logger.log("ERROR", "Local database unavailable", self.store.last_error)
 
         self.collector = collector_module.TelemetryCollector(
             server_url=self.cfg["server_url"],
@@ -87,12 +104,24 @@ class AgentRuntime:
 
     def start(self) -> bool:
         """Start telemetry + webhook. Idempotent: a second call while running
-        is a no-op, so opening the GUI twice cannot create a second loop."""
+        is a no-op, so opening the GUI twice cannot create a second loop.
+
+        Enrollment runs first when this device has no token yet, on a worker
+        thread so the GUI never blocks on the network.
+        """
         with self._lock:
             if self.is_running:
                 return False
-
             self.cfg = config.load_config()
+
+        if not enrollment.is_enrolled():
+            self.set_status("registering")
+            ok = self._enroll_blocking()
+            if not ok:
+                self.set_status("error")
+                return False
+
+        with self._lock:
             token = config.get_device_token()
             problem = config.validate_device_token(token)
             if problem:
@@ -116,8 +145,57 @@ class AgentRuntime:
             self.start_webhook(self.cfg["webhook_url"])
             self.started_at = datetime.now()
 
+        self.set_status("syncing")
         self._emit("state", {"running": True})
         return True
+
+    def _enroll_blocking(self) -> bool:
+        """Run first-run enrollment on a worker thread and wait for it.
+
+        Called from the GUI thread, so the network call must not run on it;
+        asyncio.run inside a thread keeps this simple and avoids touching the
+        collector's event loop, which does not exist yet at this point.
+        """
+        outcome: dict = {}
+
+        def _worker():
+            outcome["result"] = asyncio.run(
+                enrollment.enroll(
+                    self.cfg["server_url"],
+                    config.get_enrollment_code(),
+                    self.cfg["webhook_url"],
+                )
+            )
+
+        thread = threading.Thread(target=_worker, name="wiot-enroll", daemon=True)
+        thread.start()
+        thread.join(timeout=45)
+
+        result = outcome.get("result")
+        if result is None:
+            message = "Enrollment timed out"
+            logger.log("ERROR", "Enrollment failed", message)
+            self.last_error = message
+            self._emit("enrollment", {"ok": False, "message": message})
+            return False
+
+        if not result.ok:
+            logger.log("ERROR", "Enrollment failed", result.message)
+            self.last_error = result.message
+            self._emit("enrollment", {"ok": False, "message": result.message})
+            return False
+
+        self.last_error = ""
+        self._emit("enrollment", {"ok": True, "message": result.message})
+        return True
+
+    def set_status(self, status: str) -> None:
+        """Coarse lifecycle state for the UI: registering / syncing /
+        connected / offline / error / stopped."""
+        if status == self.status:
+            return
+        self.status = status
+        self._emit("status", {"status": status})
 
     def stop(self) -> bool:
         """Stop every background worker: collection loop, webhook listener,
@@ -130,6 +208,7 @@ class AgentRuntime:
             self.started_at = None
             self.registered = False
 
+        self.set_status("stopped")
         logger.log("INFO", "Agent stopped", "Telemetry and webhook stopped")
         self._emit("state", {"running": False})
         return True
@@ -179,8 +258,11 @@ class AgentRuntime:
         if ok:
             self.last_upload_at = when
             self.last_error = ""
+            pending = self.collector.queue_size
+            self.set_status("syncing" if pending else "connected")
         else:
             self.last_error = message
+            self.set_status("error" if "token" in message.lower() else "offline")
         self._emit("upload", {"when": when, "ok": ok, "message": message})
 
     def _on_registered(self, ok: bool, message: str) -> None:

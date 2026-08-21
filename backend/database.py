@@ -17,6 +17,7 @@ DATABASE_NAME = os.getenv("DATABASE_NAME", "wiot")
 TELEMETRY_COLLECTION = os.getenv("TELEMETRY_COLLECTION", "telemetry")
 DEVICES_COLLECTION = os.getenv("DEVICES_COLLECTION", "devices")
 COMMANDS_COLLECTION = os.getenv("COMMANDS_COLLECTION", "commands")
+ENROLLMENT_CODES_COLLECTION = os.getenv("ENROLLMENT_CODES_COLLECTION", "enrollment_codes")
 
 _client: AsyncIOMotorClient | None = None
 
@@ -70,6 +71,10 @@ def commands():
     return get_db()[COMMANDS_COLLECTION]
 
 
+def enrollment_codes():
+    return get_db()[ENROLLMENT_CODES_COLLECTION]
+
+
 async def ping() -> bool:
     """True when the database answers. Never raises — callers use it to
     report health rather than to crash."""
@@ -88,5 +93,8 @@ async def ensure_indexes() -> None:
     """device_id is the fleet-wide primary key; a unique index is what makes
     registration idempotent even under concurrent registrations."""
     await devices().create_index("device_id", unique=True)
+    # Device authentication is a lookup by token hash on every request.
+    await devices().create_index("token_hash", sparse=True)
     await telemetry().create_index([("device_id", 1), ("timestamp", -1)])
     await commands().create_index([("device_id", 1), ("created_at", -1)])
+    await enrollment_codes().create_index("code_hash", unique=True)

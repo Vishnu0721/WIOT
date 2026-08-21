@@ -8,6 +8,7 @@ rejected, rather than trying to blocklist everything dangerous.
 Edit the ALLOWED_* sets below to match what your fleet actually needs.
 """
 
+import os
 import platform
 import re
 from dataclasses import dataclass, field
@@ -21,8 +22,23 @@ ALLOWED_COMMANDS = {
     "execute_shell",
     "start_process",
     "stop_process",
+    "suspend_process",
+    "resume_process",
+    "set_process_priority",
+    "free_cpu",
     "ota_update",
 }
+
+# CPU-relief tuning. `free_cpu` picks its own targets, so it is bounded on
+# every axis: it will never act on more than MAX_FREE_CPU_TARGETS processes,
+# never on one below MIN_FREE_CPU_THRESHOLD percent, and its default action
+# is the reversible one.
+MAX_FREE_CPU_TARGETS = 5
+MIN_FREE_CPU_THRESHOLD = 5.0
+DEFAULT_FREE_CPU_THRESHOLD = 20.0
+FREE_CPU_ACTIONS = ("deprioritize", "suspend", "terminate")
+
+PRIORITY_LEVELS = ("idle", "low", "normal", "high")
 
 # Hosts permitted to serve OTA update packages. Empty by default, which
 # rejects every OTA request until an operator explicitly opts a host in —
@@ -39,6 +55,10 @@ COMMAND_LABELS = {
     "execute_shell": "Execute Shell Command",
     "start_process": "Start Process",
     "stop_process": "Stop Process",
+    "suspend_process": "Suspend Process",
+    "resume_process": "Resume Process",
+    "set_process_priority": "Set Process Priority",
+    "free_cpu": "Free CPU",
     "ota_update": "OTA Update",
 }
 
@@ -77,18 +97,21 @@ ALLOWED_PROCESS_EXECUTABLES = (
 
 # Processes "stop_process" must never be allowed to terminate, even if a
 # caller supplies a matching pid/name, because doing so could crash the OS.
+# Note: the Python interpreter is deliberately NOT listed. It used to be, as
+# a blunt way of stopping the agent killing itself, but that also blocked
+# managing any runaway Python job — one of the main reasons to have these
+# commands. The agent is now protected precisely, by PID, in _agent_pids().
 _WINDOWS_PROTECTED = {
-    "system", "system idle process", "registry",
+    "system", "system idle process", "registry", "memcompression",
     "csrss.exe", "wininit.exe", "winlogon.exe", "smss.exe",
     "services.exe", "lsass.exe", "explorer.exe", "svchost.exe",
-    "python.exe", "pythonw.exe",
+    "dwm.exe", "fontdrvhost.exe", "spoolsv.exe",
 }
 
 _POSIX_PROTECTED = {
     "systemd", "init", "kthreadd", "kernel", "dbus-daemon", "dbus",
     "systemd-journald", "systemd-logind", "systemd-udevd", "udevd",
     "sshd", "getty", "login", "polkitd", "cron", "crond", "rsyslogd",
-    "python", "python3",
 }
 
 PROTECTED_PROCESS_NAMES = _WINDOWS_PROTECTED if IS_WINDOWS else _POSIX_PROTECTED
@@ -165,13 +188,38 @@ def _validate_start_process(payload: dict) -> GuardrailResult:
     return GuardrailResult(True, normalized={"command": "start_process", "executable": basename, "args": args})
 
 
-def _validate_stop_process(payload: dict) -> GuardrailResult:
+def _agent_pids() -> set[int]:
+    """This process and its ancestors.
+
+    A webhook command must never be able to suspend or kill the agent that is
+    serving it — that would sever the only channel left for fixing whatever
+    went wrong.
+    """
+    pids = {os.getpid()}
+    try:
+        parent = psutil.Process(os.getpid()).parent()
+        while parent is not None and len(pids) < 8:
+            pids.add(parent.pid)
+            parent = parent.parent()
+    except (psutil.Error, OSError):
+        pass
+    return pids
+
+
+def _resolve_target(payload: dict, verb: str) -> GuardrailResult:
+    """Shared 'pid or name' resolution for every process-control command.
+
+    Returns a normalized dict carrying whichever identifier was supplied,
+    after proving the target is neither OS-critical nor the agent itself.
+    """
     pid = payload.get("pid")
     name = payload.get("name")
 
     if pid is not None:
         if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
             return GuardrailResult(False, "'pid' must be a positive integer")
+        if pid in _agent_pids():
+            return GuardrailResult(False, f"Refusing to {verb} the wIoT agent itself (pid {pid})")
         try:
             proc_name = (psutil.Process(pid).name() or "").lower()
         except psutil.NoSuchProcess:
@@ -179,15 +227,111 @@ def _validate_stop_process(payload: dict) -> GuardrailResult:
         except psutil.AccessDenied:
             return GuardrailResult(False, f"Access denied inspecting pid {pid}; refusing for safety")
         if proc_name in PROTECTED_PROCESS_NAMES:
-            return GuardrailResult(False, f"Refusing to stop protected process '{proc_name}'")
-        return GuardrailResult(True, normalized={"command": "stop_process", "pid": pid, "name": proc_name})
+            return GuardrailResult(False, f"Refusing to {verb} protected process '{proc_name}'")
+        return GuardrailResult(True, normalized={"pid": pid, "name": proc_name})
 
-    if isinstance(name, str) and name:
-        if name.lower() in PROTECTED_PROCESS_NAMES:
-            return GuardrailResult(False, f"Refusing to stop protected process '{name}'")
-        return GuardrailResult(True, normalized={"command": "stop_process", "name": name})
+    if isinstance(name, str) and name.strip():
+        cleaned = name.strip()
+        if cleaned.lower() in PROTECTED_PROCESS_NAMES:
+            return GuardrailResult(False, f"Refusing to {verb} protected process '{cleaned}'")
+        return GuardrailResult(True, normalized={"name": cleaned})
 
     return GuardrailResult(False, "Must supply 'pid' or 'name'")
+
+
+def _validate_stop_process(payload: dict) -> GuardrailResult:
+    result = _resolve_target(payload, "stop")
+    if not result.allowed:
+        return result
+
+    force = payload.get("force", False)
+    if not isinstance(force, bool):
+        return GuardrailResult(False, "'force' must be true or false")
+
+    return GuardrailResult(
+        True, normalized={"command": "stop_process", "force": force, **result.normalized}
+    )
+
+
+def _validate_suspend_process(payload: dict) -> GuardrailResult:
+    result = _resolve_target(payload, "suspend")
+    if not result.allowed:
+        return result
+    return GuardrailResult(True, normalized={"command": "suspend_process", **result.normalized})
+
+
+def _validate_resume_process(payload: dict) -> GuardrailResult:
+    # Resuming is not destructive, but it is still restricted to the same
+    # target set so it cannot be used to probe for protected processes.
+    result = _resolve_target(payload, "resume")
+    if not result.allowed:
+        return result
+    return GuardrailResult(True, normalized={"command": "resume_process", **result.normalized})
+
+
+def _validate_set_priority(payload: dict) -> GuardrailResult:
+    result = _resolve_target(payload, "reprioritize")
+    if not result.allowed:
+        return result
+
+    level = payload.get("priority")
+    if not isinstance(level, str) or level.strip().lower() not in PRIORITY_LEVELS:
+        return GuardrailResult(
+            False, f"'priority' must be one of: {', '.join(PRIORITY_LEVELS)}"
+        )
+
+    return GuardrailResult(
+        True,
+        normalized={
+            "command": "set_process_priority",
+            "priority": level.strip().lower(),
+            **result.normalized,
+        },
+    )
+
+
+def _validate_free_cpu(payload: dict) -> GuardrailResult:
+    """Validate an operator-initiated CPU-relief sweep.
+
+    The agent chooses the targets here rather than the caller naming them, so
+    every knob is bounded and the destructive action must be asked for
+    explicitly.
+    """
+    threshold = payload.get("threshold", DEFAULT_FREE_CPU_THRESHOLD)
+    if isinstance(threshold, bool) or not isinstance(threshold, (int, float)):
+        return GuardrailResult(False, "'threshold' must be a number (CPU percent)")
+    threshold = float(threshold)
+    if threshold < MIN_FREE_CPU_THRESHOLD:
+        return GuardrailResult(
+            False,
+            f"'threshold' must be at least {MIN_FREE_CPU_THRESHOLD}% so the sweep "
+            "cannot target every process on the machine",
+        )
+
+    limit = payload.get("limit", 3)
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+        return GuardrailResult(False, "'limit' must be a positive integer")
+    limit = min(limit, MAX_FREE_CPU_TARGETS)
+
+    action = payload.get("action", "deprioritize")
+    if not isinstance(action, str) or action.strip().lower() not in FREE_CPU_ACTIONS:
+        return GuardrailResult(False, f"'action' must be one of: {', '.join(FREE_CPU_ACTIONS)}")
+
+    return GuardrailResult(
+        True,
+        normalized={
+            "command": "free_cpu",
+            "threshold": threshold,
+            "limit": limit,
+            "action": action.strip().lower(),
+        },
+    )
+
+
+def is_safe_target(pid: int, name: str) -> bool:
+    """Whether `free_cpu` may act on this process. Applied at execution time,
+    because the sweep picks its own targets."""
+    return (name or "").lower() not in PROTECTED_PROCESS_NAMES and pid not in _agent_pids()
 
 
 def _validate_ota_update(payload: dict) -> GuardrailResult:
@@ -224,6 +368,10 @@ _VALIDATORS = {
     "execute_shell": _validate_execute_shell,
     "start_process": _validate_start_process,
     "stop_process": _validate_stop_process,
+    "suspend_process": _validate_suspend_process,
+    "resume_process": _validate_resume_process,
+    "set_process_priority": _validate_set_priority,
+    "free_cpu": _validate_free_cpu,
     "ota_update": _validate_ota_update,
 }
 
