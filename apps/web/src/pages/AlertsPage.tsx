@@ -6,6 +6,7 @@ import { useAsyncResource } from '@/shared/hooks/useAsyncResource'
 import { AsyncBoundary } from '@/shared/ui/AsyncBoundary'
 import { DataSourceBanner } from '@/shared/ui/DataSourceBanner'
 import { PageHeader } from '@/shared/ui/PageHeader'
+import { BackToDevices } from '@/shared/ui/BackToDevices'
 import { AlertList } from '@/features/alerts/AlertList'
 import { dedupeAlertsByDeviceRule } from '@/shared/lib/alertDedupe'
 
@@ -50,13 +51,16 @@ export function AlertsPage() {
         title="Alerts"
         description={isAdmin ? 'Review and acknowledge threshold alerts.' : undefined}
         actions={
-          <button
-            type="button"
-            className="btn btn--secondary"
-            onClick={query.reload}
-          >
-            Refresh
-          </button>
+          <>
+            <BackToDevices />
+            <button
+              type="button"
+              className="btn btn--secondary"
+              onClick={query.reload}
+            >
+              Refresh
+            </button>
+          </>
         }
       />
 

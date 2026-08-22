@@ -192,6 +192,21 @@ export function DeviceActionsMenu({
               >
                 Delete
               </button>
+              <button
+                type="button"
+                className="kebab__item"
+                role="menuitem"
+                disabled={busy}
+                onClick={(event) =>
+                  runItem(event, () =>
+                    navigate(
+                      `/devices/${encodeURIComponent(device.id)}/webhook`,
+                    ),
+                  )
+                }
+              >
+                Webhook
+              </button>
               <div className="kebab__sep" role="separator" />
             </>
           ) : null}

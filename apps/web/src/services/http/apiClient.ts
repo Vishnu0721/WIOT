@@ -91,8 +91,9 @@ export class ApiClient {
     init: RequestInit = {},
   ): Promise<ServiceResponse<T>> {
     const method = (init.method ?? 'GET').toUpperCase()
+    const key = `${method} ${path}`
     if (method === 'GET' && !init.signal) {
-      const existing = this.inflight.get(path)
+      const existing = this.inflight.get(key)
       if (existing) {
         return existing as Promise<ServiceResponse<T>>
       }
@@ -100,11 +101,15 @@ export class ApiClient {
 
     const pending = this.send<T>(path, method, init)
     if (method === 'GET' && !init.signal) {
-      this.inflight.set(path, pending as Promise<ServiceResponse<unknown>>)
+      this.inflight.set(key, pending as Promise<ServiceResponse<unknown>>)
       void pending.finally(() => {
-        if (this.inflight.get(path) === pending) {
-          this.inflight.delete(path)
-        }
+        // Keep the settled promise briefly so React StrictMode remounts
+        // (and overlapping list/detail loads) do not hit Atlas twice.
+        globalThis.setTimeout(() => {
+          if (this.inflight.get(key) === pending) {
+            this.inflight.delete(key)
+          }
+        }, 400)
       })
     }
     return pending

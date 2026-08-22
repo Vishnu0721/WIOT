@@ -5,11 +5,11 @@ import { useAsyncResource } from '@/shared/hooks/useAsyncResource'
 import { AsyncBoundary } from '@/shared/ui/AsyncBoundary'
 import { DataSourceBanner, pickStaleMeta } from '@/shared/ui/DataSourceBanner'
 import { PageHeader } from '@/shared/ui/PageHeader'
+import { BackToDevices } from '@/shared/ui/BackToDevices'
 import { StatusBadge } from '@/shared/ui/Badges'
 import { formatPlatform, formatRelativeTime } from '@/shared/lib/format'
 import { getDeviceLabel } from '@/shared/lib/deviceDisplay'
 import { LazyMetricHistoryChart } from '@/features/devices/LazyMetricHistoryChart'
-import { DeviceCommands } from '@/features/devices/DeviceCommands'
 import { ErrorBoundary } from '@/shared/ui/ErrorBoundary'
 
 export function DeviceDetailPage() {
@@ -63,11 +63,7 @@ export function DeviceDetailPage() {
             ? `ID ${deviceLabel.shortId}`
             : undefined
         }
-        actions={
-          <Link className="btn btn--secondary" to="/devices">
-            Back to devices
-          </Link>
-        }
+        actions={<BackToDevices />}
       />
 
       <DataSourceBanner meta={staleMeta} onRetry={retryAll} />
@@ -218,8 +214,6 @@ export function DeviceDetailPage() {
                 )}
               </AsyncBoundary>
             </section>
-
-            <DeviceCommands device={device} />
           </>
           )
         }}

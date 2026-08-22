@@ -17,6 +17,10 @@ const DeviceDetailPage = lazy(async () => {
   const module = await import('@/pages/DeviceDetailPage')
   return { default: module.DeviceDetailPage }
 })
+const DeviceWebhookPage = lazy(async () => {
+  const module = await import('@/pages/DeviceWebhookPage')
+  return { default: module.DeviceWebhookPage }
+})
 const AlertsPage = lazy(async () => {
   const module = await import('@/pages/AlertsPage')
   return { default: module.AlertsPage }
@@ -74,6 +78,14 @@ export default function App() {
                     element={
                       <LazyPage>
                         <DeviceDetailPage />
+                      </LazyPage>
+                    }
+                  />
+                  <Route
+                    path="devices/:deviceId/webhook"
+                    element={
+                      <LazyPage>
+                        <DeviceWebhookPage />
                       </LazyPage>
                     }
                   />

@@ -29,6 +29,20 @@ export function DevicesPage() {
     return list.filter((device) => device.status === filter)
   }, [query.data, filter])
 
+  const counts = useMemo(() => {
+    const list = query.data ?? []
+    return {
+      all: list.length,
+      [DeviceStatus.Online]: list.filter((d) => d.status === DeviceStatus.Online)
+        .length,
+      [DeviceStatus.Degraded]: list.filter(
+        (d) => d.status === DeviceStatus.Degraded,
+      ).length,
+      [DeviceStatus.Offline]: list.filter((d) => d.status === DeviceStatus.Offline)
+        .length,
+    }
+  }, [query.data])
+
   return (
     <div>
       <PageHeader
@@ -59,6 +73,11 @@ export function DevicesPage() {
             onClick={() => setFilter(item.id)}
           >
             {item.label}
+            {query.data ? (
+              <span className="filter-chip__n">
+                {item.id === 'all' ? counts.all : counts[item.id]}
+              </span>
+            ) : null}
           </button>
         ))}
       </div>

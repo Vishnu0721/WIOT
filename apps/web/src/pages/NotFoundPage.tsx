@@ -14,8 +14,8 @@ export function NotFoundPage() {
           That route doesn’t exist in the wIoT portal.
         </p>
         <div style={{ marginTop: '1.5rem' }}>
-          <Link className="btn btn--primary" to="/">
-            Back to dashboard
+          <Link className="btn btn--primary" to="/devices">
+            Back to devices
           </Link>
         </div>
       </div>

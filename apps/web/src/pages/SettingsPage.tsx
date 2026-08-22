@@ -1,10 +1,10 @@
-import { Link } from 'react-router-dom'
 import { UserRole } from '@/domain/types'
 import { useAuth } from '@/app/providers/useAuth'
 import { useServices } from '@/app/providers/useServices'
 import { useAsyncResource } from '@/shared/hooks/useAsyncResource'
 import { AsyncBoundary } from '@/shared/ui/AsyncBoundary'
 import { PageHeader } from '@/shared/ui/PageHeader'
+import { BackToDevices } from '@/shared/ui/BackToDevices'
 import { CepRulesPanel } from '@/features/settings/CepRulesPanel'
 import { UserDirectory } from '@/features/settings/UserDirectory'
 
@@ -23,6 +23,7 @@ export function SettingsPage() {
             ? 'Organization, users, CEP rules, and admin controls.'
             : 'Your account details.'
         }
+        actions={<BackToDevices />}
       />
 
       <section className="panel">
@@ -89,21 +90,18 @@ export function SettingsPage() {
               <div>
                 <h2 className="panel__title">Webhook channel</h2>
                 <p className="panel__subtitle">
-                  Remote commands live on each device page.
+                  Remote commands open from Devices → ⋮ → Webhook.
                 </p>
               </div>
               <span className="badge badge--webhook">Webhook</span>
             </div>
             <div className="webhook-info">
               <p>
-                Open a device under Devices to send Restart, OTA (with package
-                metadata), or Reset RDP. OTA needs an HTTPS host the agent
-                allow-lists; RDP requires the agent to allow-list{' '}
-                <code>rdp_reset</code>.
+                On the Devices list, open a row’s ⋮ menu and choose Webhook to
+                send Restart, OTA (with package metadata), or Reset RDP. OTA
+                needs an HTTPS host the agent allow-lists; RDP requires the
+                agent to allow-list <code>rdp_reset</code>.
               </p>
-              <Link className="btn btn--secondary btn--sm" to="/devices">
-                Go to devices
-              </Link>
             </div>
           </section>
 

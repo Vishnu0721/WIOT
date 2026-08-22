@@ -4,7 +4,8 @@ import { HttpAssistantService } from '@/services/http/HttpAssistantService'
 import { HttpAuthService } from '@/services/http/HttpAuthService'
 import { HttpCepService } from '@/services/http/HttpCepService'
 import { HttpDeviceService } from '@/services/http/HttpDeviceService'
-import { isApiModeEnabled } from '@/services/http/apiClient'
+import { ApiClient, isApiModeEnabled } from '@/services/http/apiClient'
+import { getStoredAccessToken } from '@/services/http/HttpAuthService'
 import { MockAlertService } from '@/services/mock/MockAlertService'
 import { MockAssistantService } from '@/services/mock/MockAssistantService'
 import { MockAuthService } from '@/services/mock/MockAuthService'
@@ -27,13 +28,14 @@ export function createMockServices(): AppServices {
 }
 
 export function createHttpServices(): AppServices {
+  const client = new ApiClient(() => getStoredAccessToken())
   return {
-    auth: new HttpAuthService(),
-    devices: new HttpDeviceService(),
-    alerts: new HttpAlertService(),
-    users: new HttpUserService(),
-    cep: new HttpCepService(),
-    assistant: new HttpAssistantService(),
+    auth: new HttpAuthService(client),
+    devices: new HttpDeviceService(client),
+    alerts: new HttpAlertService(client),
+    users: new HttpUserService(client),
+    cep: new HttpCepService(client),
+    assistant: new HttpAssistantService(client),
   }
 }
 
