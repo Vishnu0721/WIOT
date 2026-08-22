@@ -1,8 +1,8 @@
 """First-run device enrollment.
 
-The end user never generates a token by hand. On first run the agent proves
-it is allowed to join the fleet with a one-time enrollment code, and the
-backend issues a token unique to this device. The token is written straight
+Fully automatic: the user never obtains a code, generates a token, or runs a
+command. The agent presents the identity it generated for itself and the
+backend issues a token unique to that device. The token is written straight
 to the OS keystore and is never logged, printed, shown in the UI, or written
 to config.json or SQLite.
 
@@ -12,10 +12,13 @@ to config.json or SQLite.
     token in keystore? ─ yes ──▶ start normally
             │ no
             ▼
-    POST /api/devices/enroll  (device_id + enrollment code)
+    POST /api/devices/enroll  (device_id + hostname/platform/version)
             │
             ▼
     token returned once ──▶ secure_store.save_token()
+
+If the local token is lost but the device ID survives, the same call rotates
+the token on the existing record instead of creating a second device.
 """
 
 from dataclasses import dataclass
@@ -45,19 +48,13 @@ def is_enrolled() -> bool:
     return not config.validate_device_token(config.get_device_token())
 
 
-async def enroll(server_url: str, enrollment_code: str, webhook_url: str = "") -> EnrollmentResult:
-    """Exchange an enrollment code for this device's own token."""
-    code = (enrollment_code or "").strip()
-    if not code:
-        return EnrollmentResult(
-            False,
-            "No enrollment code configured. Set WIOT_ENROLLMENT_CODE in .env "
-            "or enter the code in Settings.",
-            permanent=True,
-        )
+async def enroll(server_url: str, webhook_url: str = "") -> EnrollmentResult:
+    """Obtain this device's own token from the backend.
 
+    Sends only the identity this device generated for itself plus
+    descriptive metadata — there is no code or shared secret to present.
+    """
     payload = device_identity.get_registration_payload(webhook_url)
-    payload["enrollment_code"] = code
 
     url = f"{server_url.rstrip('/')}/api/devices/enroll"
     logger.log("INFO", "Enrolling device", device_identity.get_device_id())
@@ -74,7 +71,11 @@ async def enroll(server_url: str, enrollment_code: str, webhook_url: str = "") -
         return EnrollmentResult(False, f"Enrollment failed: {e}")
 
     if response.status_code == 403:
+        # An administrator revoked or disabled this device. Retrying cannot
+        # help — the lock is deliberate and survives re-enrollment.
         return EnrollmentResult(False, f"Enrollment refused: {_detail(response)}", permanent=True)
+    if response.status_code == 429:
+        return EnrollmentResult(False, "Enrollment rate limited by the server; will retry later")
     if response.status_code == 422:
         return EnrollmentResult(False, f"Enrollment rejected: {_detail(response)}", permanent=True)
     if response.status_code >= 400:
@@ -96,12 +97,11 @@ async def enroll(server_url: str, enrollment_code: str, webhook_url: str = "") -
     except OSError as e:
         return EnrollmentResult(False, f"Could not store the device token securely: {e}")
 
-    # Single-use: keeping it around would leave a spent secret on disk.
-    config.clear_enrollment_code()
-
     stored = "encrypted with Windows DPAPI" if secure_store.is_encrypted() else "with owner-only permissions"
-    logger.log("INFO", "Device enrolled", f"Token issued and stored {stored}")
-    return EnrollmentResult(True, "Device enrolled")
+    reused = not (body or {}).get("new_device", True)
+    event = "Device re-enrolled" if reused else "Device enrolled"
+    logger.log("INFO", event, f"Token issued and stored {stored}")
+    return EnrollmentResult(True, event)
 
 
 def _detail(response: httpx.Response) -> str:

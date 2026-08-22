@@ -1,124 +1,59 @@
 """Business logic for device registry, enrollment and telemetry storage."""
 
-import secrets
-from datetime import datetime, timedelta, timezone
+import logging
+from datetime import datetime, timezone
 
 from pymongo import ReturnDocument
 
 from backend import auth, database
 from backend.models import DeviceRegistration, TelemetryIn
 
-# Enrollment codes are typed by a human, so they use an unambiguous alphabet
-# (no O/0, I/1) in short groups: WIOT-7K4P-92MX.
-_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+logger = logging.getLogger("wiot.backend")
+
+# Device lifecycle states. Only "active" may authenticate; the other two are
+# administrative locks that survive re-enrollment.
+STATE_ACTIVE = "active"
+STATE_REVOKED = "revoked"
+STATE_DISABLED = "disabled"
+BLOCKED_STATES = (STATE_REVOKED, STATE_DISABLED)
+
+
+class EnrollmentBlocked(Exception):
+    """A device exists but its administrator has locked it out."""
+
+    def __init__(self, state: str):
+        self.state = state
+        super().__init__(f"This device has been {state}")
 
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _aware(value):
-    """MongoDB returns naive UTC datetimes; compare them safely."""
-    if isinstance(value, datetime) and value.tzinfo is None:
-        return value.replace(tzinfo=timezone.utc)
-    return value
-
-
-# --------------------------------------------------------- enrollment ----
-
-def generate_enrollment_code() -> str:
-    groups = ["".join(secrets.choice(_CODE_ALPHABET) for _ in range(4)) for _ in range(2)]
-    return "WIOT-" + "-".join(groups)
-
-
-async def create_enrollment_code(
-    max_uses: int = 1, ttl_hours: int = 24, note: str = ""
-) -> dict:
-    """Mint a one-time (by default) enrollment code.
-
-    Only the hash is stored, so the plaintext code exists exactly once — in
-    the response to the administrator who created it.
-    """
-    code = generate_enrollment_code()
-    now = _now()
-    document = {
-        "code_hash": auth.hash_token(code),
-        "max_uses": max(1, int(max_uses)),
-        "uses": 0,
-        "created_at": now,
-        "expires_at": now + timedelta(hours=max(1, int(ttl_hours))),
-        "revoked": False,
-        "note": note,
-    }
-    await database.enrollment_codes().insert_one(document)
-    return {
-        "code": code,
-        "max_uses": document["max_uses"],
-        "expires_at": document["expires_at"].isoformat(),
-    }
-
-
-async def consume_enrollment_code(code: str) -> tuple[bool, str]:
-    """Validate and atomically consume one use of an enrollment code.
-
-    The find_one_and_update is the whole point: two agents enrolling at the
-    same moment with a single-use code must not both succeed.
-    """
-    if not code or not code.strip():
-        return False, "An enrollment code is required"
-
-    code_hash = auth.hash_token(code.strip().upper())
-    record = await database.enrollment_codes().find_one({"code_hash": code_hash})
-    if record is None:
-        return False, "Enrollment code is not recognised"
-    if record.get("revoked"):
-        return False, "Enrollment code has been revoked"
-    expires = _aware(record.get("expires_at"))
-    if expires and expires < _now():
-        return False, "Enrollment code has expired"
-    if record.get("uses", 0) >= record.get("max_uses", 1):
-        return False, "Enrollment code has already been used"
-
-    claimed = await database.enrollment_codes().find_one_and_update(
-        {
-            "code_hash": code_hash,
-            "revoked": False,
-            "$expr": {"$lt": ["$uses", "$max_uses"]},
-        },
-        {"$inc": {"uses": 1}, "$set": {"last_used_at": _now()}},
-        return_document=ReturnDocument.AFTER,
-    )
-    if claimed is None:
-        return False, "Enrollment code has already been used"
-    return True, ""
-
-
-async def revoke_enrollment_code(code: str) -> bool:
-    result = await database.enrollment_codes().update_one(
-        {"code_hash": auth.hash_token(code.strip().upper())}, {"$set": {"revoked": True}}
-    )
-    return result.modified_count > 0
-
-
-async def list_enrollment_codes() -> list[dict]:
-    """Codes without their hashes — the plaintext is unrecoverable by design."""
-    cursor = database.enrollment_codes().find({}, {"_id": 0, "code_hash": 0})
-    codes = await cursor.to_list(length=200)
-    for entry in codes:
-        for field in ("created_at", "expires_at", "last_used_at"):
-            if isinstance(entry.get(field), datetime):
-                entry[field] = entry[field].isoformat()
-    return codes
-
-
-async def enroll_device(registration: DeviceRegistration) -> tuple[dict, str]:
+async def enroll_device(registration: DeviceRegistration) -> tuple[dict, str, bool]:
     """Register a device and issue it a unique token.
 
-    Returns (device document, plaintext token). The plaintext is returned to
-    the caller exactly once and never stored: only its hash is persisted.
+    Enrollment is self-service: a device presents the ID it generated for
+    itself and receives a token that belongs only to it. Returns
+    (device document, plaintext token, is_new). The plaintext is returned to
+    the caller exactly once and is never stored — only its hash is.
+
+    Re-enrollment (same device_id, e.g. the local token file was lost) keeps
+    the existing record and rotates its token rather than creating a second
+    device, so restarts and recoveries never fan out into duplicates.
+
+    A revoked or disabled device is refused: if an administrator's revocation
+    could be undone by simply enrolling again, revocation would mean nothing.
     """
+    existing = await database.devices().find_one({"device_id": registration.device_id})
+    if existing is not None:
+        state = existing.get("token_status", STATE_ACTIVE)
+        if state in BLOCKED_STATES:
+            raise EnrollmentBlocked(state)
+
     token = auth.new_token()
     now = _now()
+    is_new = existing is None
 
     document = await database.devices().find_one_and_update(
         {"device_id": registration.device_id},
@@ -129,19 +64,31 @@ async def enroll_device(registration: DeviceRegistration) -> tuple[dict, str]:
                 "agent_version": registration.agent_version,
                 "webhook_url": registration.webhook_url,
                 "token_hash": auth.hash_token(token),
-                "token_status": "active",
+                "token_status": STATE_ACTIVE,
                 "token_issued_at": now,
                 "last_seen": now,
                 "status": "online",
             },
             "$setOnInsert": {"device_id": registration.device_id, "registered_at": now},
+            "$inc": {"enrollment_count": 1},
         },
         upsert=True,
         return_document=ReturnDocument.AFTER,
     )
+
+    # Security-relevant either way, and never includes the token itself.
+    if is_new:
+        logger.info("Device enrolled: %s (%s)", registration.device_id, registration.platform)
+    else:
+        logger.warning(
+            "Device re-enrolled, token rotated: %s (enrollment #%s)",
+            registration.device_id,
+            document.get("enrollment_count"),
+        )
+
     document.pop("_id", None)
     document.pop("token_hash", None)
-    return document, token
+    return document, token, is_new
 
 
 async def set_device_token_status(device_id: str, status_value: str) -> bool:

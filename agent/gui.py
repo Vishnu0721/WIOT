@@ -4,7 +4,7 @@ One pane: metric toggles, collection interval, webhook URL, an output log and
 Start/Stop. Everything an end user needs for day-to-day operation and nothing
 else.
 
-Configuration that is touched once (server URL, enrollment code) and
+Configuration that is touched once (server URL, startup behaviour) and
 identity details live behind the tray menu, so the window itself stays small.
 
 This module is purely presentational: it renders state and forwards actions
@@ -38,7 +38,6 @@ from PySide6.QtWidgets import (
 )
 
 import autostart
-import config
 import device_identity
 import enrollment
 import icons
@@ -220,10 +219,10 @@ class NoScrollComboBox(QComboBox):
 
 
 class SettingsDialog(QDialog):
-    """Server URL and enrollment code — set once, so kept out of the main
+    """Server URL and startup behaviour — set once, so kept out of the main
     window to keep it minimal. Reached from the tray menu."""
 
-    def __init__(self, server_url: str, enrollment_code: str, start_with_os: bool, parent=None):
+    def __init__(self, server_url: str, start_with_os: bool, parent=None):
         super().__init__(parent)
         self.setWindowTitle("wIoT Agent — Settings")
         self.setMinimumWidth(460)
@@ -240,21 +239,13 @@ class SettingsDialog(QDialog):
         self.edit_url.setPlaceholderText("http://localhost:8000")
         layout.addWidget(self.edit_url)
 
-        layout.addSpacing(6)
-        code_label = QLabel("Enrollment Code")
-        code_label.setObjectName("section")
-        layout.addWidget(code_label)
-        self.edit_code = QLineEdit(enrollment_code)
-        self.edit_code.setPlaceholderText("WIOT-XXXX-XXXX (first run only)")
-        layout.addWidget(self.edit_code)
-
         # Never shows the token itself — only whether one exists.
         if enrollment.is_enrolled():
             where = "Windows DPAPI" if secure_store.is_encrypted() else "an owner-only file"
             note = f"This device is enrolled. Its token is stored in {where} and is never displayed."
         else:
-            note = ("Not enrolled yet. Enter an enrollment code and press Start Agent — "
-                    "the server will issue this device its own token automatically.")
+            note = ("Not enrolled yet. The agent enrolls itself with the server the first "
+                    "time it starts and stores its own token — nothing to enter here.")
         hint = QLabel(note)
         hint.setObjectName("hint")
         hint.setWordWrap(True)
@@ -288,12 +279,8 @@ class SettingsDialog(QDialog):
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
 
-    def values(self) -> tuple[str, str, bool]:
-        return (
-            self.edit_url.text().strip(),
-            self.edit_code.text().strip(),
-            self.toggle_startup.isChecked(),
-        )
+    def values(self) -> tuple[str, bool]:
+        return self.edit_url.text().strip(), self.toggle_startup.isChecked()
 
 
 class SignalBridge(QObject):
@@ -528,15 +515,12 @@ class MainWindow(QMainWindow):
 
     def _open_settings(self) -> None:
         dialog = SettingsDialog(
-            self.cfg["server_url"],
-            config.get_enrollment_code(),
-            bool(self.cfg.get("start_with_os", False)),
-            self,
+            self.cfg["server_url"], bool(self.cfg.get("start_with_os", False)), self
         )
         if dialog.exec() != QDialog.Accepted:
             return
 
-        url, code, start_with_os = dialog.values()
+        url, start_with_os = dialog.values()
         try:
             url = telemetry_client.validate_server_url(url)
         except ValueError as e:
@@ -544,7 +528,6 @@ class MainWindow(QMainWindow):
             return
 
         self.cfg["server_url"] = url
-        self.cfg["enrollment_code"] = code
         self.cfg["start_with_os"] = start_with_os
         self.runtime.apply_config(self.cfg)
         autostart.apply(start_with_os)

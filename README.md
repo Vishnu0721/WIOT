@@ -95,7 +95,7 @@ WIOT_os_agent/
 │   ├── logger.py             activity log -> file + SQLite + UI
 │   ├── single_instance.py    one agent per machine
 │   ├── icons.py              inline SVG assets
-│   └── .env                  WIOT_SERVER_URL, WIOT_ENROLLMENT_CODE
+│   └── .env                  WIOT_SERVER_URL
 │
 ├── backend/
 │   ├── main.py               FastAPI app + /api/health
@@ -146,6 +146,21 @@ python agent/main.py
 
 ## First-Run Setup
 
+For the end user:
+
+1. Download `wIoT Agent.exe`
+2. Open the application
+3. Click **Start** (or let it start itself — `auto_start` is on by default)
+
+Everything after that is automatic:
+
+4. The agent generates a device identity if it has none.
+5. It enrolls itself with the FastAPI server.
+6. The server issues a token unique to that device.
+7. The token is stored securely using DPAPI.
+8. Local SQLite storage is initialised.
+9. Telemetry begins.
+
 ```
 Open wIoT Agent.exe
         ↓
@@ -156,7 +171,7 @@ SQLite database created automatically
 Token in keystore?  ── yes ──▶ start collecting
         │ no
         ▼
-POST /api/devices/enroll   (device_id + one-time enrollment code)
+POST /api/devices/enroll   (device_id + hostname/platform/version)
         ↓
 backend issues a unique token, stores only its SHA-256 hash
         ↓
@@ -165,19 +180,9 @@ token returned once ──▶ Windows DPAPI
 Agent starts: collect ▶ SQLite ▶ upload ▶ FastAPI ▶ MongoDB Atlas
 ```
 
-The operator mints an enrollment code:
-
-```bash
-curl -X POST http://localhost:8000/api/enrollment-codes \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"max_uses": 1, "ttl_hours": 24}'
-```
-
-which returns something like `WIOT-7K4P-92MX`. Ship it either in the `.env`
-beside the EXE (`WIOT_ENROLLMENT_CODE=...`) or have the user paste it into
-**Settings → Enrollment Code**. It is consumed once and then cleared from
-local config.
+There is no enrollment code, no token to generate and nothing for the
+operator to hand out. The only thing the `.env` beside the EXE needs is the
+server URL.
 
 ## Multi-Device Deployment
 
@@ -209,7 +214,7 @@ Ship the executable with a `.env` beside it:
 ```
 wIoT Agent/
 ├── wIoT Agent.exe
-├── .env                 WIOT_SERVER_URL + WIOT_ENROLLMENT_CODE
+├── .env                 WIOT_SERVER_URL
 └── _internal/
 ```
 
@@ -226,7 +231,6 @@ to `%LOCALAPPDATA%\wIoT\` when it is not.
 | Variable | Purpose |
 |---|---|
 | `WIOT_SERVER_URL` | backend base URL |
-| `WIOT_ENROLLMENT_CODE` | one-time code, first run only (optional; can be typed in the UI) |
 | `WEBHOOK_AUTH_TOKEN` | optional shared secret for the local webhook |
 | `PING_TARGET_HOST` | host used for the network-latency metric |
 
@@ -236,21 +240,19 @@ to `%LOCALAPPDATA%\wIoT\` when it is not.
 |---|---|
 | `MONGODB_URI` | Atlas connection string |
 | `DATABASE_NAME` | database name |
-| `ADMIN_TOKEN` | mints/revokes enrollment codes, lists devices, sends commands |
+| `ADMIN_TOKEN` | lists devices, revokes/disables them, sends commands, reads telemetry |
 
 ## API
 
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
 | GET | `/api/health` | none | liveness + database reachability |
-| POST | `/api/devices/enroll` | enrollment code | issue this device its own token |
+| POST | `/api/devices/enroll` | none (rate limited) | issue this device its own token |
 | POST | `/api/devices/register` | device | refresh own metadata |
 | GET | `/api/devices` | admin | list the registry |
 | POST | `/api/devices/{id}/revoke` | admin | revoke a device |
+| POST | `/api/devices/{id}/disable` | admin | disable a device (temporary hold) |
 | POST | `/api/devices/{id}/reactivate` | admin | restore a device |
-| POST | `/api/enrollment-codes` | admin | mint a code |
-| GET | `/api/enrollment-codes` | admin | list codes (never the plaintext) |
-| POST | `/api/enrollment-codes/revoke` | admin | revoke a code |
 | POST | `/api/telemetry` | device | ingest one sample |
 | GET | `/api/telemetry/{id}` | admin | recent telemetry |
 | POST | `/api/commands/{id}` | admin | send a command to one device |
@@ -551,18 +553,48 @@ them at execution time.
   here: these are 256-bit random values, not user-chosen passwords.
 - The plaintext token is never written to MongoDB, SQLite, `.env`,
   `config.json`, logs, telemetry, or the UI.
-- Enrollment is gated by one-time, expiring, revocable codes — there is no
-  open registration endpoint and no universal secret inside the EXE.
-- Devices can be revoked (`403`) individually without affecting others.
-- A device token authorises only its own `device_id`; commands are
-  admin-authenticated.
+- Every device gets a different token; a device token authorises only its own
+  `device_id`, so one machine cannot read or write another's data. Commands
+  are admin-authenticated, never device-authenticated.
+- Devices can be revoked or disabled individually (`403`) without affecting
+  others, and a locked device **cannot enroll its way back in**.
+
+### What open enrollment does and does not protect
+
+`POST /api/devices/enroll` takes no secret. That is a deliberate trade: the
+alternative is a shared credential inside an executable handed to end users,
+which anyone who receives the EXE can extract — a secret that cannot be kept
+is worse than no secret, because it invites being trusted.
+
+What this design still guarantees:
+
+- A caller only ever receives a token for a `device_id` **it supplied**.
+  Enrolling grants no access to any other device's telemetry or commands.
+- Device IDs are uuid4, so another device's ID cannot be guessed.
+- Revocation and disablement survive re-enrollment.
+
+What it does not stop, and how it is bounded:
+
+- **Registry pollution.** Anyone who can reach the endpoint can create device
+  records. Bounded by rate limits (120/hour per source IP, 5/hour per
+  `device_id`), and an operator can disable the junk.
+- **Impersonation of a known device ID.** If a `device_id` leaks — it appears
+  in telemetry and in the admin API — re-enrolling with it rotates that
+  device's token, cutting the real machine off until it re-enrolls. Detected
+  rather than prevented: every re-enrollment is logged at WARNING with an
+  `enrollment_count` on the device record.
+
+For an internet-facing deployment, put the backend behind HTTPS and restrict
+`/api/devices/enroll` to networks your fleet actually enrolls from. If you
+later need cryptographic proof of identity at enrollment, the natural upgrade
+is mutual TLS or signed device attestation, not a shared code.
 
 ## Troubleshooting
 
 | Symptom | Cause / fix |
 |---|---|
 | "Enrollment refused: code has already been used" | codes are single-use; mint a new one |
-| "DEVICE_TOKEN is not set" | not enrolled — supply an enrollment code and press Start |
+| Status shows **Error** after a fresh install | the server refused enrollment — check the URL, or whether an admin revoked this device |
 | Status shows **Offline** | backend unreachable; telemetry is buffering in SQLite and will upload on recovery |
 | Status shows **Error** | token rejected or revoked; re-enroll with a fresh code |
 | `database: unavailable` on `/api/health` | Atlas unreachable — usually this IP is not on the Atlas Network Access list |
@@ -601,8 +633,8 @@ Executed on Windows 11 against a live Atlas backend:
   (threshold floor, target cap, protected processes and the agent excluded)
   but it is still destructive by request.
 - Raising process priority on Linux needs root; lowering it never does.
-- Enrollment codes are validated server-side only; there is no rate limit on
-  `/api/devices/enroll` beyond code validity, so a public deployment should
-  sit behind a reverse proxy with request throttling.
+- Enrollment is open by design (see Security). The built-in rate limiter is
+  per-process, so a load-balanced deployment should also throttle
+  `/api/devices/enroll` at the proxy.
 - The Atlas password previously committed in an example file should still be
   rotated.

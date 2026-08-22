@@ -6,8 +6,8 @@ Two kinds of caller:
   SHA-256 hash of that token is stored, so a database dump cannot be replayed
   against the API. Lookup is by hash, which both authenticates the caller and
   identifies which device it is.
-* **Administrators** present ADMIN_TOKEN (backend/.env) to mint and revoke
-  enrollment codes.
+* **Administrators** present ADMIN_TOKEN (backend/.env) to manage devices:
+  listing them, and revoking, disabling or reactivating one.
 
 Plain SHA-256 is the right primitive here: these are 256-bit values from
 `secrets.token_urlsafe(32)`, not user-chosen passwords, so there is no
@@ -80,17 +80,21 @@ async def require_device(authorization: str | None = Header(default=None)) -> di
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    if device.get("token_status") == "revoked":
+    # "revoked" and "disabled" both deny access; the distinction is intent,
+    # recorded for the operator, not a difference in enforcement.
+    state = device.get("token_status", "active")
+    if state != "active":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="This device has been revoked",
+            detail=f"This device has been {state}",
         )
 
     return device
 
 
 async def require_admin(authorization: str | None = Header(default=None)) -> str:
-    """FastAPI dependency for enrollment-code management."""
+    """FastAPI dependency for operator-only endpoints (device management,
+    telemetry queries, command dispatch)."""
     token = _extract_bearer(authorization)
 
     if not ADMIN_TOKEN:

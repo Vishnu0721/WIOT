@@ -46,13 +46,13 @@ CONFIG_PATH = _writable_config_path()
 
 load_dotenv(BASE_DIR / ".env")
 
-# --- Environment-backed defaults (first run / fallback) ---
+# --- Environment-backed defaults ---
+# The backend URL is the only setting a deployment must supply. There is no
+# enrollment code and no device token here: the agent obtains its own token
+# by enrolling on first run and keeps it in the OS keystore.
 ENV_SERVER_URL = os.getenv("WIOT_SERVER_URL", "http://localhost:8000")
-# Optional: the agent obtains its own token by enrolling on first run. This
-# is only a fallback for a pre-provisioned token.
+# Optional escape hatch for a pre-provisioned token; normally unset.
 ENV_DEVICE_TOKEN = os.getenv("DEVICE_TOKEN", "")
-# One-time enrollment code used exactly once, on first run.
-ENV_ENROLLMENT_CODE = os.getenv("WIOT_ENROLLMENT_CODE", "")
 WEBHOOK_AUTH_TOKEN = os.getenv("WEBHOOK_AUTH_TOKEN", "")
 PING_TARGET_HOST = os.getenv("PING_TARGET_HOST", "8.8.8.8")
 
@@ -85,9 +85,6 @@ DEFAULT_CONFIG = {
     # the OS, which should be a deliberate choice, not a side effect of
     # opening the app once.
     "start_with_os": False,
-    # Consumed once during first-run enrollment, then cleared. Never a
-    # long-lived credential and never the device token.
-    "enrollment_code": "",
 }
 
 
@@ -153,31 +150,6 @@ def get_applications_limit() -> int:
     return max(1, min(value, MAX_APPLICATIONS_LIMIT))
 
 
-def get_enrollment_code() -> str:
-    """One-time code used to enroll this device.
-
-    Taken from config.json first (so it can be entered in the UI) and then
-    from .env. It is consumed once during enrollment; it is not a long-lived
-    credential and is never written to logs.
-    """
-    stored = load_config().get("enrollment_code", "")
-    return (stored or ENV_ENROLLMENT_CODE or "").strip()
-
-
-def set_enrollment_code(code: str) -> None:
-    cfg = load_config()
-    cfg["enrollment_code"] = (code or "").strip()
-    save_config(cfg)
-
-
-def clear_enrollment_code() -> None:
-    """Drop the code once it has been redeemed — it is single-use."""
-    cfg = load_config()
-    if cfg.get("enrollment_code"):
-        cfg["enrollment_code"] = ""
-        save_config(cfg)
-
-
 def get_device_token() -> str:
     """Token from the OS keystore, falling back to .env on first run."""
     return secure_store.load_token() or ENV_DEVICE_TOKEN
@@ -196,15 +168,15 @@ def validate_device_token(token: str) -> str:
     The token value itself is never included in the returned message.
     """
     if not token or not token.strip():
-        return "DEVICE_TOKEN is not set — add it to .env or Settings"
+        return "This device has no token yet — it will enroll automatically"
     if token != token.strip():
-        return "DEVICE_TOKEN has leading or trailing whitespace"
+        return "The stored device token has leading or trailing whitespace"
     try:
         token.encode("ascii")
     except UnicodeEncodeError:
-        return "DEVICE_TOKEN contains non-ASCII characters"
+        return "The stored device token contains non-ASCII characters"
     if any(ch in token for ch in "\r\n\t") or any(ord(ch) < 32 for ch in token):
-        return "DEVICE_TOKEN contains control characters"
+        return "The stored device token contains control characters"
     return ""
 
 

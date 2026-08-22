@@ -160,11 +160,7 @@ class AgentRuntime:
 
         def _worker():
             outcome["result"] = asyncio.run(
-                enrollment.enroll(
-                    self.cfg["server_url"],
-                    config.get_enrollment_code(),
-                    self.cfg["webhook_url"],
-                )
+                enrollment.enroll(self.cfg["server_url"], self.cfg["webhook_url"])
             )
 
         thread = threading.Thread(target=_worker, name="wiot-enroll", daemon=True)
