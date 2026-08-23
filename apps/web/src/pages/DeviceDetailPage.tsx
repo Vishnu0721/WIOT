@@ -30,10 +30,14 @@ export function DeviceDetailPage() {
   const appsQuery = useAsyncResource(
     () => devices.getRunningApps(deviceId),
     [devices, deviceId],
-    { invalidateOn: ['device'] },
+    { invalidateOn: ['device', 'commands'] },
   )
 
-  const staleMeta = pickStaleMeta(deviceQuery.meta, historyQuery.meta)
+  const staleMeta = pickStaleMeta(
+    deviceQuery.meta,
+    historyQuery.meta,
+    appsQuery.meta,
+  )
   const deviceLabel = deviceQuery.data
     ? getDeviceLabel(deviceQuery.data)
     : null
@@ -174,8 +178,8 @@ export function DeviceDetailPage() {
                 <div>
                   <h2 className="panel__title">Running apps</h2>
                   <p className="panel__subtitle">
-                    Process snapshot from the agent. Admins can stop, force-stop,
-                    suspend, or resume via the webhook.
+                    Sorted A–Z. Search by name; admins can stop, suspend, or
+                    resume via the webhook.
                   </p>
                 </div>
               </div>

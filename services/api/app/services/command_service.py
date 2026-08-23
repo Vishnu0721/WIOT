@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import logging
 from uuid import uuid4
 
 from pymongo.errors import PyMongoError
@@ -20,13 +21,22 @@ from app.schemas import (
     UserOut,
 )
 from app.services.agent_webhook import (
+    FreeCpuCommand,
     OtaPackage,
     ProcessTarget,
+    ShellCommand,
+    StartProcessCommand,
     deliver_command_to_agent,
+    validate_free_cpu_command,
     validate_ota_package,
+    validate_process_priority_target,
     validate_process_target,
+    validate_shell_command,
+    validate_start_process_command,
 )
 from app.services.device_service import DeviceService
+
+logger = logging.getLogger("wiot.api.commands")
 
 
 class CommandService:
@@ -89,6 +99,23 @@ class CommandService:
             ) from exc
 
     def _resolve_process(self, payload: CommandCreateIn) -> ProcessTarget | None:
+        if payload.type == CommandType.SET_PROCESS_PRIORITY:
+            try:
+                return validate_process_priority_target(
+                    pid=payload.process_pid,
+                    name=payload.process_name,
+                    priority=(
+                        payload.process_priority.value
+                        if payload.process_priority is not None
+                        else None
+                    ),
+                )
+            except ValueError as exc:
+                raise AppError(
+                    "COMMAND_UNSUPPORTED",
+                    str(exc),
+                    status_code=400,
+                ) from exc
         if payload.type not in {
             CommandType.STOP_PROCESS,
             CommandType.SUSPEND_PROCESS,
@@ -100,6 +127,55 @@ class CommandService:
                 pid=payload.process_pid,
                 name=payload.process_name,
                 force=payload.process_force,
+            )
+        except ValueError as exc:
+            raise AppError(
+                "COMMAND_UNSUPPORTED",
+                str(exc),
+                status_code=400,
+            ) from exc
+
+    def _resolve_shell(self, payload: CommandCreateIn) -> ShellCommand | None:
+        if payload.type != CommandType.EXECUTE_SHELL:
+            return None
+        try:
+            return validate_shell_command(
+                target=payload.shell_target,
+                args=payload.shell_args,
+            )
+        except ValueError as exc:
+            raise AppError(
+                "COMMAND_UNSUPPORTED",
+                str(exc),
+                status_code=400,
+            ) from exc
+
+    def _resolve_start_process(
+        self,
+        payload: CommandCreateIn,
+    ) -> StartProcessCommand | None:
+        if payload.type != CommandType.START_PROCESS:
+            return None
+        try:
+            return validate_start_process_command(
+                executable=payload.process_executable,
+                args=payload.process_args,
+            )
+        except ValueError as exc:
+            raise AppError(
+                "COMMAND_UNSUPPORTED",
+                str(exc),
+                status_code=400,
+            ) from exc
+
+    def _resolve_free_cpu(self, payload: CommandCreateIn) -> FreeCpuCommand | None:
+        if payload.type != CommandType.FREE_CPU:
+            return None
+        try:
+            return validate_free_cpu_command(
+                threshold=payload.free_cpu_threshold,
+                limit=payload.free_cpu_limit,
+                action=payload.free_cpu_action,
             )
         except ValueError as exc:
             raise AppError(
@@ -144,6 +220,7 @@ class CommandService:
             CommandType.STOP_PROCESS,
             CommandType.SUSPEND_PROCESS,
             CommandType.RESUME_PROCESS,
+            CommandType.SET_PROCESS_PRIORITY,
         }:
             if process is None:
                 raise AppError(
@@ -151,6 +228,15 @@ class CommandService:
                     "Process commands require processPid and/or processName.",
                     status_code=400,
                 )
+            return
+
+        if payload.type == CommandType.EXECUTE_SHELL:
+            return
+
+        if payload.type == CommandType.START_PROCESS:
+            return
+
+        if payload.type == CommandType.FREE_CPU:
             return
 
         raise AppError(
@@ -187,6 +273,7 @@ class CommandService:
             CommandType.STOP_PROCESS,
             CommandType.SUSPEND_PROCESS,
             CommandType.RESUME_PROCESS,
+            CommandType.SET_PROCESS_PRIORITY,
         }:
             target = (
                 f"pid {process.pid}"
@@ -195,6 +282,11 @@ class CommandService:
             )
             if payload.type == CommandType.STOP_PROCESS and process.force:
                 return f"Queued force stop ({target}) — delivering to agent webhook…"
+            if payload.type == CommandType.SET_PROCESS_PRIORITY and process.priority:
+                return (
+                    f"Queued priority {process.priority} for ({target}) "
+                    "— delivering to agent webhook…"
+                )
             return f"Queued {payload.type.value} ({target}) — delivering to agent webhook…"
         return "Queued — delivering to agent webhook…"
 
@@ -207,6 +299,9 @@ class CommandService:
         device = self._require_device(device_id)
         ota = self._resolve_ota(payload)
         process = self._resolve_process(payload)
+        shell = self._resolve_shell(payload)
+        start_process = self._resolve_start_process(payload)
+        free_cpu = self._resolve_free_cpu(payload)
         self._assert_deliverable(payload, device, ota=ota, process=process)
 
         # Memory/demo mode has no OS-agent registry — queue only (in-memory).
@@ -240,14 +335,35 @@ class CommandService:
         saved = self._persist(command)
         self._publish(device_id, saved)
 
-        delivery = deliver_command_to_agent(
-            portal_device_id=device_id,
-            command_type=payload.type,
-            settings=self._settings,
-            ota=ota,
-            process=process,
-            command_id=saved.id,
-        )
+        try:
+            delivery = deliver_command_to_agent(
+                portal_device_id=device_id,
+                command_type=payload.type,
+                settings=self._settings,
+                ota=ota,
+                process=process,
+                shell=shell,
+                start_process=start_process,
+                free_cpu=free_cpu,
+                command_id=saved.id,
+            )
+        except PyMongoError as exc:
+            note = (
+                "Could not resolve agent webhook registry in MongoDB. "
+                f"{explain_mongo_error(exc)}"
+            )
+            failed = saved.model_copy(
+                update={"status": CommandStatus.FAILED, "note": note},
+            )
+            try:
+                self._persist(failed)
+                self._publish(device_id, failed)
+            except PyMongoError:
+                logger.exception(
+                    "Could not persist FAILED after registry error for %s",
+                    saved.id,
+                )
+            raise AppError("MONGO_UNAVAILABLE", note, status_code=503) from exc
 
         if not delivery.ok:
             updated = saved.model_copy(
@@ -270,7 +386,16 @@ class CommandService:
                 "note": delivery.message,
             }
         )
-        saved = self._persist(updated)
+        try:
+            saved = self._persist(updated)
+        except AppError as exc:
+            # Agent already accepted the command — do not leave row stuck at queued.
+            logger.error(
+                "Command %s delivered but SENT persist failed: %s",
+                saved.id,
+                exc,
+            )
+            saved = updated
         self._publish(device_id, saved)
         return saved
 

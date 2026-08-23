@@ -66,6 +66,12 @@ function commandTypeLabel(type: DeviceCommand['type']): string {
       return 'Suspend process'
     case CommandType.ResumeProcess:
       return 'Resume process'
+    case CommandType.ExecuteShell:
+      return 'Execute shell'
+    case CommandType.StartProcess:
+      return 'Start process'
+    case CommandType.FreeCpu:
+      return 'Free CPU'
     default:
       return type
   }
@@ -112,6 +118,15 @@ export function DeviceCommands({ device }: DeviceCommandsProps) {
   const [otaVersion, setOtaVersion] = useState('1.0.0')
   const [otaUrl, setOtaUrl] = useState('')
   const [otaSha256, setOtaSha256] = useState('')
+  const [shellTarget, setShellTarget] = useState('')
+  const [shellArgs, setShellArgs] = useState('')
+  const [processExecutable, setProcessExecutable] = useState('')
+  const [processArgs, setProcessArgs] = useState('')
+  const [freeCpuThreshold, setFreeCpuThreshold] = useState('90')
+  const [freeCpuLimit, setFreeCpuLimit] = useState('3')
+  const [freeCpuAction, setFreeCpuAction] = useState<'suspend' | 'stop' | 'kill'>(
+    'suspend',
+  )
 
   const historyQuery = useAsyncResource(
     () => devices.listCommands(device.id),
@@ -181,6 +196,72 @@ export function DeviceCommands({ device }: DeviceCommandsProps) {
 
   async function sendRdp() {
     await send({ type: CommandType.RdpReset }, 'Reset RDP service')
+  }
+
+  async function sendShell() {
+    const target = shellTarget.trim()
+    if (!target) {
+      setError('Shell command requires an allow-listed target.')
+      return
+    }
+    const ok = window.confirm(
+      `Run allow-listed diagnostic “${target}” on ${device.name}?`,
+    )
+    if (!ok) return
+    await send(
+      {
+        type: CommandType.ExecuteShell,
+        shellTarget: target,
+        shellArgs: shellArgs.trim() || undefined,
+      },
+      `Shell · ${target}`,
+    )
+  }
+
+  async function sendStartProcess() {
+    const executable = processExecutable.trim()
+    if (!executable) {
+      setError('Start process requires an allow-listed executable path.')
+      return
+    }
+    const ok = window.confirm(
+      `Launch allow-listed “${executable}” on ${device.name}?`,
+    )
+    if (!ok) return
+    await send(
+      {
+        type: CommandType.StartProcess,
+        processExecutable: executable,
+        processArgs: processArgs.trim() || undefined,
+      },
+      `Start · ${executable}`,
+    )
+  }
+
+  async function sendFreeCpu() {
+    const threshold = Number(freeCpuThreshold)
+    const limit = Number(freeCpuLimit)
+    if (!Number.isFinite(threshold) || threshold < 1 || threshold > 100) {
+      setError('Free CPU threshold must be between 1 and 100.')
+      return
+    }
+    if (!Number.isInteger(limit) || limit < 1) {
+      setError('Free CPU limit must be a positive integer.')
+      return
+    }
+    const ok = window.confirm(
+      `${freeCpuAction} up to ${limit} busy process(es) above ${threshold}% CPU on ${device.name}?`,
+    )
+    if (!ok) return
+    await send(
+      {
+        type: CommandType.FreeCpu,
+        freeCpuThreshold: threshold,
+        freeCpuLimit: limit,
+        freeCpuAction,
+      },
+      `Free CPU · ${freeCpuAction}`,
+    )
   }
 
   async function removeHistory(command: DeviceCommand) {
@@ -294,6 +375,151 @@ export function DeviceCommands({ device }: DeviceCommandsProps) {
         })}
       </div>
 
+      <details className="command-advanced">
+        <summary>Advanced agent commands</summary>
+        <p className="panel__subtitle">
+          Shell, launch, and CPU-free commands require matching agent
+          allow-list entries. Process actions live on device detail → Running
+          apps.
+        </p>
+        <div className="command-advanced-grid">
+          <article className="command-card">
+            <h3>Execute shell</h3>
+            <p>
+              Run one allow-listed diagnostic. Target must match the agent
+              registry.
+            </p>
+            <div className="command-fields">
+              <label className="field">
+                <span>Target</span>
+                <input
+                  className="field__control"
+                  value={shellTarget}
+                  onChange={(event) => setShellTarget(event.target.value)}
+                  placeholder="diagnostic target"
+                />
+              </label>
+              <label className="field">
+                <span>Args (optional)</span>
+                <input
+                  className="field__control"
+                  value={shellArgs}
+                  onChange={(event) => setShellArgs(event.target.value)}
+                  placeholder="extra arguments"
+                />
+              </label>
+            </div>
+            <div className="command-card__actions">
+              <button
+                type="button"
+                className="btn btn--secondary btn--sm"
+                disabled={busyType === CommandType.ExecuteShell}
+                onClick={() => void sendShell()}
+              >
+                {busyType === CommandType.ExecuteShell
+                  ? 'Sending…'
+                  : 'Send command'}
+              </button>
+            </div>
+          </article>
+
+          <article className="command-card">
+            <h3>Start process</h3>
+            <p>Launch an allow-listed executable on the device.</p>
+            <div className="command-fields">
+              <label className="field">
+                <span>Executable</span>
+                <input
+                  className="field__control"
+                  value={processExecutable}
+                  onChange={(event) => setProcessExecutable(event.target.value)}
+                  placeholder="C:\\Path\\app.exe"
+                />
+              </label>
+              <label className="field">
+                <span>Args (optional)</span>
+                <input
+                  className="field__control"
+                  value={processArgs}
+                  onChange={(event) => setProcessArgs(event.target.value)}
+                  placeholder="arguments"
+                />
+              </label>
+            </div>
+            <div className="command-card__actions">
+              <button
+                type="button"
+                className="btn btn--secondary btn--sm"
+                disabled={busyType === CommandType.StartProcess}
+                onClick={() => void sendStartProcess()}
+              >
+                {busyType === CommandType.StartProcess
+                  ? 'Sending…'
+                  : 'Send command'}
+              </button>
+            </div>
+          </article>
+
+          <article className="command-card">
+            <h3>Free CPU</h3>
+            <p>
+              Act on the busiest processes above a CPU threshold to free
+              resources.
+            </p>
+            <div className="command-fields">
+              <label className="field">
+                <span>Threshold (%)</span>
+                <input
+                  className="field__control"
+                  type="number"
+                  min={1}
+                  max={100}
+                  value={freeCpuThreshold}
+                  onChange={(event) => setFreeCpuThreshold(event.target.value)}
+                />
+              </label>
+              <label className="field">
+                <span>Limit (processes)</span>
+                <input
+                  className="field__control"
+                  type="number"
+                  min={1}
+                  max={50}
+                  value={freeCpuLimit}
+                  onChange={(event) => setFreeCpuLimit(event.target.value)}
+                />
+              </label>
+              <label className="field">
+                <span>Action</span>
+                <select
+                  className="field__control"
+                  value={freeCpuAction}
+                  onChange={(event) =>
+                    setFreeCpuAction(
+                      event.target.value as 'suspend' | 'stop' | 'kill',
+                    )
+                  }
+                >
+                  <option value="suspend">Suspend</option>
+                  <option value="stop">Stop</option>
+                  <option value="kill">Kill</option>
+                </select>
+              </label>
+            </div>
+            <div className="command-card__actions">
+              <button
+                type="button"
+                className="btn btn--secondary btn--sm"
+                disabled={busyType === CommandType.FreeCpu}
+                onClick={() => void sendFreeCpu()}
+              >
+                {busyType === CommandType.FreeCpu ? 'Sending…' : 'Send command'}
+              </button>
+            </div>
+          </article>
+        </div>
+      </details>
+
       {liveError ? (
         <div className="toast toast--danger" role="alert">
           <p>{liveError.summary}</p>
@@ -364,9 +590,10 @@ export function DeviceCommands({ device }: DeviceCommandsProps) {
         <p>
           The agent must be registered with a reachable <code>webhook_url</code>.
           History is stored in <code>portal_commands</code> when Mongo is
-          configured. Process stop / suspend / resume live on the device
-          detail Running apps table. OTA needs an allow-listed host; RDP needs
-          the agent to allow <code>rdp_reset</code>. Device list:{' '}
+          configured. Process stop / suspend / resume live on device detail →
+          Running apps. Advanced shell / start / free CPU need agent
+          allow-list entries. OTA needs an HTTPS host; RDP needs{' '}
+          <code>rdp_reset</code>. Device list:{' '}
           <Link to="/devices">Devices</Link>.
         </p>
       </details>

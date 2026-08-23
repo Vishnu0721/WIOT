@@ -12,9 +12,10 @@ Matches the osagent contract:
     stop_process:     { "command": "stop_process", "device_id", "command_id", "pid"|"name", "force"? }
     suspend_process:  { "command": "suspend_process", "device_id", "command_id", "pid"|"name" }
     resume_process:   { "command": "resume_process", "device_id", "command_id", "pid"|"name" }
-
-Portal does not expose execute_shell / start_process / set_process_priority / free_cpu
-(allow-list opaque or weak fleet UX).
+    set_process_priority: { "command": "set_process_priority", "device_id", "command_id", "pid"|"name", "priority" }
+    execute_shell:    { "command": "execute_shell", "device_id", "command_id", "target", "args"? }
+    start_process:    { "command": "start_process", "device_id", "command_id", "executable", "args"? }
+    free_cpu:         { "command": "free_cpu", "device_id", "command_id", "threshold", "limit", "action" }
 
 `command_id` is additive so the agent can ignore duplicate deliveries. Do not retry
 after the POST may have reached the agent (timeouts are not retried).
@@ -72,6 +73,26 @@ class ProcessTarget:
     pid: int | None = None
     name: str | None = None
     force: bool = False
+    priority: str | None = None
+
+
+@dataclass(frozen=True)
+class ShellCommand:
+    target: str
+    args: str = ""
+
+
+@dataclass(frozen=True)
+class StartProcessCommand:
+    executable: str
+    args: str = ""
+
+
+@dataclass(frozen=True)
+class FreeCpuCommand:
+    threshold: float
+    limit: int
+    action: str
 
 
 @dataclass(frozen=True)
@@ -87,8 +108,12 @@ _PROCESS_COMMANDS = frozenset(
         CommandType.STOP_PROCESS,
         CommandType.SUSPEND_PROCESS,
         CommandType.RESUME_PROCESS,
+        CommandType.SET_PROCESS_PRIORITY,
     }
 )
+
+_VALID_PRIORITIES = frozenset({"idle", "low", "normal", "high"})
+_VALID_FREE_CPU_ACTIONS = frozenset({"suspend", "stop", "kill"})
 
 
 def _normalize_webhook_base(url: str) -> str:
@@ -161,6 +186,58 @@ def validate_process_target(
     return ProcessTarget(pid=pid, name=clean_name or None, force=bool(force))
 
 
+def validate_process_priority_target(
+    *,
+    pid: int | None,
+    name: str | None,
+    priority: str | None,
+) -> ProcessTarget:
+    base = validate_process_target(pid=pid, name=name, force=False)
+    clean = (priority or "").strip().lower()
+    if clean not in _VALID_PRIORITIES:
+        raise ValueError("processPriority must be idle, low, normal, or high.")
+    return ProcessTarget(
+        pid=base.pid,
+        name=base.name,
+        force=False,
+        priority=clean,
+    )
+
+
+def validate_shell_command(*, target: str | None, args: str | None) -> ShellCommand:
+    clean_target = (target or "").strip()
+    if not clean_target:
+        raise ValueError("execute_shell requires shellTarget.")
+    return ShellCommand(target=clean_target, args=(args or "").strip())
+
+
+def validate_start_process_command(
+    *,
+    executable: str | None,
+    args: str | None,
+) -> StartProcessCommand:
+    clean_exe = (executable or "").strip()
+    if not clean_exe:
+        raise ValueError("start_process requires processExecutable.")
+    return StartProcessCommand(executable=clean_exe, args=(args or "").strip())
+
+
+def validate_free_cpu_command(
+    *,
+    threshold: float | None,
+    limit: int | None,
+    action: str | None,
+) -> FreeCpuCommand:
+    if threshold is None:
+        raise ValueError("free_cpu requires freeCpuThreshold (1–100).")
+    if limit is None or limit < 1:
+        raise ValueError("free_cpu requires freeCpuLimit (≥ 1).")
+    clean_action = (action or "").strip().lower()
+    if clean_action not in _VALID_FREE_CPU_ACTIONS:
+        raise ValueError("freeCpuAction must be suspend, stop, or kill.")
+    return FreeCpuCommand(threshold=float(threshold), limit=int(limit), action=clean_action)
+
+
 def _portal_type_to_agent_command(command_type: CommandType) -> str | None:
     if command_type == CommandType.RESTART:
         return "restart"
@@ -176,6 +253,14 @@ def _portal_type_to_agent_command(command_type: CommandType) -> str | None:
         return "suspend_process"
     if command_type == CommandType.RESUME_PROCESS:
         return "resume_process"
+    if command_type == CommandType.SET_PROCESS_PRIORITY:
+        return "set_process_priority"
+    if command_type == CommandType.EXECUTE_SHELL:
+        return "execute_shell"
+    if command_type == CommandType.START_PROCESS:
+        return "start_process"
+    if command_type == CommandType.FREE_CPU:
+        return "free_cpu"
     return None
 
 
@@ -212,6 +297,49 @@ def close_agent_webhook_client() -> None:
         _http_client = None
 
 
+def _target_from_registry_doc(doc: dict[str, Any] | None) -> AgentWebhookTarget | None:
+    if not doc:
+        return None
+    webhook_url = _normalize_webhook_base(str(doc.get("webhook_url") or ""))
+    agent_device_id = str(doc.get("device_id") or "").strip()
+    if not webhook_url or not agent_device_id:
+        return None
+    if not webhook_url_is_usable(webhook_url):
+        logger.warning(
+            "Ignoring unusable webhook_url for %s: %s",
+            agent_device_id,
+            webhook_url,
+        )
+        return None
+    return AgentWebhookTarget(agent_device_id=agent_device_id, webhook_url=webhook_url)
+
+
+def _registry_doc_via_telemetry(
+    wanted: str,
+    *,
+    devices,
+    cfg: Settings,
+) -> dict[str, Any] | None:
+    """Map portal inventory id → WIOT device_id via recent telemetry, then registry."""
+    telemetry = get_telemetry_collection(cfg)
+    samples = list(
+        telemetry.find(identity_filter(wanted)).sort("timestamp", -1).limit(50)
+    )
+    agent_ids: list[str] = []
+    for sample in samples:
+        raw = sample.get("device_id") or sample.get("deviceId")
+        if raw is None:
+            continue
+        text = str(raw).strip()
+        if text and text not in agent_ids:
+            agent_ids.append(text)
+    for agent_id in agent_ids:
+        doc = devices.find_one({"device_id": agent_id})
+        if doc is not None:
+            return doc
+    return None
+
+
 def resolve_agent_webhook_target(
     portal_device_id: str,
     settings: Settings | None = None,
@@ -234,45 +362,20 @@ def resolve_agent_webhook_target(
                 ]
             }
         )
-        if doc is None:
-            # Portal rows are often keyed by device_name; registry by WIOT-uuid.
-            telemetry = get_telemetry_collection(cfg)
-            samples = list(
-                telemetry.find(identity_filter(wanted))
-                .sort("timestamp", -1)
-                .limit(50)
-            )
-            agent_ids: list[str] = []
-            for sample in samples:
-                raw = sample.get("device_id") or sample.get("deviceId")
-                if raw is None:
-                    continue
-                text = str(raw).strip()
-                if text and text not in agent_ids:
-                    agent_ids.append(text)
-            for agent_id in agent_ids:
-                doc = devices.find_one({"device_id": agent_id})
-                if doc is not None:
-                    break
+        target = _target_from_registry_doc(doc)
+        if target is not None:
+            return target
+
+        # Direct match had empty/bad webhook — try WIOT id via telemetry.
+        fallback_doc = _registry_doc_via_telemetry(
+            wanted,
+            devices=devices,
+            cfg=cfg,
+        )
+        return _target_from_registry_doc(fallback_doc)
     except PyMongoError:
         logger.exception("Failed resolving agent webhook target for %s", portal_device_id)
         raise
-
-    if not doc:
-        return None
-
-    webhook_url = _normalize_webhook_base(str(doc.get("webhook_url") or ""))
-    agent_device_id = str(doc.get("device_id") or "").strip()
-    if not webhook_url or not agent_device_id:
-        return None
-    if not webhook_url_is_usable(webhook_url):
-        logger.warning(
-            "Ignoring unusable webhook_url for %s: %s",
-            agent_device_id,
-            webhook_url,
-        )
-        return None
-    return AgentWebhookTarget(agent_device_id=agent_device_id, webhook_url=webhook_url)
 
 
 def deliver_command_to_agent(
@@ -282,6 +385,9 @@ def deliver_command_to_agent(
     settings: Settings | None = None,
     ota: OtaPackage | None = None,
     process: ProcessTarget | None = None,
+    shell: ShellCommand | None = None,
+    start_process: StartProcessCommand | None = None,
+    free_cpu: FreeCpuCommand | None = None,
     command_id: str | None = None,
 ) -> AgentDeliveryResult:
     """POST the command to the registered agent webhook listener."""
@@ -309,6 +415,36 @@ def deliver_command_to_agent(
             ok=False,
             status_code=None,
             message="Process commands require a pid and/or process name.",
+        )
+
+    if command_type == CommandType.EXECUTE_SHELL and shell is None:
+        return AgentDeliveryResult(
+            ok=False,
+            status_code=None,
+            message="execute_shell requires shellTarget.",
+        )
+
+    if command_type == CommandType.START_PROCESS and start_process is None:
+        return AgentDeliveryResult(
+            ok=False,
+            status_code=None,
+            message="start_process requires processExecutable.",
+        )
+
+    if command_type == CommandType.FREE_CPU and free_cpu is None:
+        return AgentDeliveryResult(
+            ok=False,
+            status_code=None,
+            message="free_cpu requires threshold, limit, and action.",
+        )
+
+    if command_type == CommandType.SET_PROCESS_PRIORITY and (
+        process is None or not process.priority
+    ):
+        return AgentDeliveryResult(
+            ok=False,
+            status_code=None,
+            message="set_process_priority requires pid/name and priority.",
         )
 
     target = resolve_agent_webhook_target(portal_device_id, cfg)
@@ -350,6 +486,20 @@ def deliver_command_to_agent(
             payload["name"] = process.name
         if command_type == CommandType.STOP_PROCESS:
             payload["force"] = process.force
+        if command_type == CommandType.SET_PROCESS_PRIORITY and process.priority:
+            payload["priority"] = process.priority
+    if shell is not None:
+        payload["target"] = shell.target
+        if shell.args:
+            payload["args"] = shell.args
+    if start_process is not None:
+        payload["executable"] = start_process.executable
+        if start_process.args:
+            payload["args"] = start_process.args
+    if free_cpu is not None:
+        payload["threshold"] = free_cpu.threshold
+        payload["limit"] = free_cpu.limit
+        payload["action"] = free_cpu.action
 
     timeout = httpx.Timeout(cfg.agent_webhook_timeout_seconds, connect=3.0)
     client = _get_http_client()

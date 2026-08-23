@@ -337,6 +337,10 @@ class MongoTelemetryReader:
             raise
         if not docs:
             return []
+        for doc in docs:
+            apps = map_doc_to_running_apps(doc)
+            if apps:
+                return apps
         return map_doc_to_running_apps(docs[0])
 
     def fleet_diagnostics(self) -> dict[str, Any]:

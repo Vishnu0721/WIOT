@@ -238,3 +238,6 @@ class LocalFleetCache:
 
     def metrics_key(self, device_id: str, hours: int) -> str:
         return f"metrics/{self._safe_part(device_id)}__{int(hours)}h.json"
+
+    def apps_key(self, device_id: str) -> str:
+        return f"apps/{self._safe_part(device_id)}.json"

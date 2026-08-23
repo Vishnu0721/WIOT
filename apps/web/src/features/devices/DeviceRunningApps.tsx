@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import {
   CommandType,
   UserRole,
@@ -16,6 +16,12 @@ interface DeviceRunningAppsProps {
   apps: RunningApp[]
 }
 
+function sortApps(apps: RunningApp[]): RunningApp[] {
+  return [...apps].sort((left, right) =>
+    left.name.localeCompare(right.name, undefined, { sensitivity: 'base' }),
+  )
+}
+
 /**
  * Process actions backed by agent webhook stop/suspend/resume.
  * Power / OTA commands stay on the Webhook page.
@@ -27,6 +33,15 @@ export function DeviceRunningApps({ device, apps }: DeviceRunningAppsProps) {
   const [busyKey, setBusyKey] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [search, setSearch] = useState('')
+
+  const sortedApps = useMemo(() => sortApps(apps), [apps])
+
+  const filteredApps = useMemo(() => {
+    const query = search.trim().toLowerCase()
+    if (!query) return sortedApps
+    return sortedApps.filter((app) => app.name.toLowerCase().includes(query))
+  }, [search, sortedApps])
 
   async function send(
     input: QueueCommandInput,
@@ -124,6 +139,24 @@ export function DeviceRunningApps({ device, apps }: DeviceRunningAppsProps) {
         </div>
       ) : null}
 
+      <div className="apps-toolbar">
+        <label className="field apps-toolbar__search">
+          <span className="sr-only">Search applications</span>
+          <input
+            type="search"
+            className="field__control"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Search applications…"
+            aria-label="Search applications"
+          />
+        </label>
+        <p className="apps-toolbar__meta">
+          {filteredApps.length} of {sortedApps.length} apps
+          {search.trim() ? ' (filtered)' : ''}
+        </p>
+      </div>
+
       <div className="list-wrap">
         <table className="table">
           <thead>
@@ -136,55 +169,65 @@ export function DeviceRunningApps({ device, apps }: DeviceRunningAppsProps) {
             </tr>
           </thead>
           <tbody>
-            {apps.map((app) => {
-              const rowBusy = busyKey?.startsWith(`${app.pid}-`) ?? false
-              return (
-                <tr key={`${app.pid}-${app.name}`}>
-                  <td>{app.name}</td>
-                  <td>{app.pid}</td>
-                  <td>{app.cpuPercent}%</td>
-                  <td>{app.memoryMb} MB</td>
-                  {canCommand ? (
-                    <td>
-                      <div className="table__actions">
-                        <button
-                          type="button"
-                          className="btn btn--ghost btn--sm"
-                          disabled={rowBusy}
-                          onClick={() => void stopApp(app, false)}
-                        >
-                          Stop
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn--ghost btn--sm"
-                          disabled={rowBusy}
-                          onClick={() => void stopApp(app, true)}
-                        >
-                          Force
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn--ghost btn--sm"
-                          disabled={rowBusy}
-                          onClick={() => void suspendApp(app)}
-                        >
-                          Suspend
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn--ghost btn--sm"
-                          disabled={rowBusy}
-                          onClick={() => void resumeApp(app)}
-                        >
-                          Resume
-                        </button>
-                      </div>
-                    </td>
-                  ) : null}
-                </tr>
-              )
-            })}
+            {filteredApps.length === 0 ? (
+              <tr>
+                <td colSpan={canCommand ? 5 : 4}>
+                  {search.trim()
+                    ? 'No applications match your search.'
+                    : 'No running apps reported.'}
+                </td>
+              </tr>
+            ) : (
+              filteredApps.map((app) => {
+                const rowBusy = busyKey?.startsWith(`${app.pid}-`) ?? false
+                return (
+                  <tr key={`${app.pid}-${app.name}`}>
+                    <td>{app.name}</td>
+                    <td>{app.pid}</td>
+                    <td>{app.cpuPercent}%</td>
+                    <td>{app.memoryMb} MB</td>
+                    {canCommand ? (
+                      <td>
+                        <div className="table__actions">
+                          <button
+                            type="button"
+                            className="btn btn--ghost btn--sm"
+                            disabled={rowBusy}
+                            onClick={() => void stopApp(app, false)}
+                          >
+                            Stop
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn--ghost btn--sm"
+                            disabled={rowBusy}
+                            onClick={() => void stopApp(app, true)}
+                          >
+                            Force
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn--ghost btn--sm"
+                            disabled={rowBusy}
+                            onClick={() => void suspendApp(app)}
+                          >
+                            Suspend
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn--ghost btn--sm"
+                            disabled={rowBusy}
+                            onClick={() => void resumeApp(app)}
+                          >
+                            Resume
+                          </button>
+                        </div>
+                      </td>
+                    ) : null}
+                  </tr>
+                )
+              })
+            )}
           </tbody>
         </table>
       </div>

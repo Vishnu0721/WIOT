@@ -289,15 +289,33 @@ class DeviceService:
 
     def get_running_apps(self, device_id: str) -> DataRead[list[RunningAppOut]]:
         self.get_device(device_id)
+        cache_key = self._cache.apps_key(device_id)
         if self._use_mongo():
             try:
                 apps = self._mongo.get_running_apps(device_id)
             except PyMongoError as exc:
+                cached = self._cache.read_models(cache_key, RunningAppOut)
+                if cached is not None:
+                    items, cached_at = cached
+                    return DataRead(
+                        data=items,
+                        source="cache",
+                        cached_at=cached_at,
+                        message=(
+                            "Atlas unreachable — showing last live apps snapshot. "
+                            f"Detail: {explain_mongo_error(exc)}"
+                        ),
+                    )
                 raise AppError(
                     "MONGO_UNAVAILABLE",
-                    f"Could not read devices from MongoDB (apps): {explain_mongo_error(exc)}",
+                    (
+                        "Could not read running apps from MongoDB and no live "
+                        f"snapshot is cached yet. {explain_mongo_error(exc)}"
+                    ),
                     status_code=503,
                 ) from exc
+
+            self._cache.write_models(cache_key, apps)
             return DataRead(data=apps, source="live")
         return DataRead(
             data=self._uow.telemetry.get_running_apps(device_id),

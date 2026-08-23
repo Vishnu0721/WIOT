@@ -50,14 +50,25 @@ class CepOperator(str, Enum):
     EQ = "eq"
 
 
+class ProcessPriority(str, Enum):
+    IDLE = "idle"
+    LOW = "low"
+    NORMAL = "normal"
+    HIGH = "high"
+
+
 class CommandType(str, Enum):
     RESTART = "restart"
     SHUTDOWN = "shutdown"
     OTA = "ota"
     RDP_RESET = "rdp_reset"
+    EXECUTE_SHELL = "execute_shell"
+    START_PROCESS = "start_process"
     STOP_PROCESS = "stop_process"
     SUSPEND_PROCESS = "suspend_process"
     RESUME_PROCESS = "resume_process"
+    SET_PROCESS_PRIORITY = "set_process_priority"
+    FREE_CPU = "free_cpu"
 
 
 class CommandStatus(str, Enum):
@@ -244,6 +255,33 @@ class CommandCreateIn(BaseModel):
     process_pid: int | None = Field(default=None, alias="processPid", ge=1)
     process_name: str | None = Field(default=None, alias="processName", max_length=260)
     process_force: bool | None = Field(default=None, alias="processForce")
+    process_priority: ProcessPriority | None = Field(
+        default=None,
+        alias="processPriority",
+    )
+    # execute_shell — agent allow-list defines valid targets.
+    shell_target: str | None = Field(default=None, alias="shellTarget", max_length=260)
+    shell_args: str | None = Field(default=None, alias="shellArgs", max_length=2048)
+    # start_process — agent allow-list defines valid executables.
+    process_executable: str | None = Field(
+        default=None,
+        alias="processExecutable",
+        max_length=512,
+    )
+    process_args: str | None = Field(default=None, alias="processArgs", max_length=2048)
+    # free_cpu — act on busiest processes above threshold.
+    free_cpu_threshold: float | None = Field(
+        default=None,
+        alias="freeCpuThreshold",
+        ge=1.0,
+        le=100.0,
+    )
+    free_cpu_limit: int | None = Field(default=None, alias="freeCpuLimit", ge=1, le=50)
+    free_cpu_action: str | None = Field(
+        default=None,
+        alias="freeCpuAction",
+        max_length=32,
+    )
 
     model_config = ConfigDict(populate_by_name=True)
 

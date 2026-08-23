@@ -17,7 +17,7 @@
 - Realtime validates notify payloads (single or `events[]`)
 - Socket.IO ping/timeouts + graceful shutdown
 - Start scripts refuse busy ports instead of silent bind failures
-- Command delivery: Restart / Shutdown / OTA / RDP / process stop·suspend·resume POST to registered `devices.webhook_url`
+- Command delivery: all agent webhook commands (restart, shutdown, OTA, RDP, shell, process, free_cpu)
 - Fleet diagnostics notes include webhook registry readiness (`devices` collection)
 - Realtime notify uses a 20s circuit breaker so a down socket service does not stall commands
 - Fleet disk cache survives OneDrive file locks (in-place overwrite + rate-limited warnings)
@@ -43,7 +43,7 @@
 - No user invite / password-change UI yet (demo accounts only; durable in Mongo when configured)
 - Assistant is **data-backed** fleet Q&A — not a generative LLM (out of scope until a provider is chosen)
 - OTA succeeds only when the agent allow-lists the package host; RDP succeeds only when the agent allow-lists `rdp_reset`
-- Portal does not expose agent `execute_shell` / `start_process` / `set_process_priority` / `free_cpu`
+- Shell / start_process / free_cpu require matching agent allow-list entries or delivery fails clearly
 
 ## Phase map (portal track)
 
@@ -83,4 +83,4 @@
 - OTA: portal collects version / HTTPS URL / sha256 → agent `ota_update` (agent `ALLOWED_OTA_HOSTS` still required)
 - Optional portal pre-check: `WIOT_OTA_ALLOWED_HOSTS`
 - RDP: portal sends `rdp_reset` on Windows devices; agent must allow-list/implement that command or delivery fails clearly
-- Shutdown + process stop/suspend/resume map 1:1 to agent webhook commands; shell/start/priority/free_cpu stay out of the portal
+- Shutdown + all process commands + shell/start/free_cpu map 1:1 to agent webhook commands

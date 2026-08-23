@@ -301,4 +301,5 @@ def map_doc_to_running_apps(doc: dict[str, Any]) -> list[RunningAppOut]:
                 memoryMb=mem,
             )
         )
+    result.sort(key=lambda app: app.name.casefold())
     return result

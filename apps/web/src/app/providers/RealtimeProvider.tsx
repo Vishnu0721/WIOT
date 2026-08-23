@@ -26,7 +26,7 @@ const EVENT_RESOURCES: Record<string, ResourceKey[]> = {
   'telemetry.batch': ['devices', 'device'],
   'alert.created': ['alerts', 'devices'],
   'alert.acknowledged': ['alerts', 'devices'],
-  'command.updated': ['commands'],
+  'command.updated': ['commands', 'device'],
 }
 
 function getRealtimeUrl(): string {

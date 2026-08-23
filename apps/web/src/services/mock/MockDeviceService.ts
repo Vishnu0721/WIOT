@@ -124,12 +124,40 @@ export class MockDeviceService implements IDeviceService {
     if (
       input.type === 'stop_process' ||
       input.type === 'suspend_process' ||
-      input.type === 'resume_process'
+      input.type === 'resume_process' ||
+      input.type === 'set_process_priority'
     ) {
       if (!input.processPid && !input.processName?.trim()) {
         return fail(
           'COMMAND_UNSUPPORTED',
           'Process commands require processPid and/or processName.',
+        )
+      }
+    }
+    if (input.type === 'set_process_priority' && !input.processPriority) {
+      return fail(
+        'COMMAND_UNSUPPORTED',
+        'Set priority requires processPriority.',
+      )
+    }
+    if (input.type === 'execute_shell' && !input.shellTarget?.trim()) {
+      return fail('COMMAND_UNSUPPORTED', 'execute_shell requires shellTarget.')
+    }
+    if (input.type === 'start_process' && !input.processExecutable?.trim()) {
+      return fail(
+        'COMMAND_UNSUPPORTED',
+        'start_process requires processExecutable.',
+      )
+    }
+    if (input.type === 'free_cpu') {
+      if (
+        input.freeCpuThreshold == null ||
+        input.freeCpuLimit == null ||
+        !input.freeCpuAction
+      ) {
+        return fail(
+          'COMMAND_UNSUPPORTED',
+          'free_cpu requires freeCpuThreshold, freeCpuLimit, and freeCpuAction.',
         )
       }
     }

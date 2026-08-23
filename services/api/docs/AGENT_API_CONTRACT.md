@@ -129,7 +129,7 @@ Portal/admin:
 
 `POST /api/v1/devices/{deviceId}/commands`
 
-Portal exposes only the fleet-useful subset of the agent allow-list:
+Portal maps all agent allow-list commands:
 
 | Portal `type` | Agent `command` | UI surface |
 |---------------|-----------------|------------|
@@ -137,11 +137,13 @@ Portal exposes only the fleet-useful subset of the agent allow-list:
 | `shutdown` | `shutdown` | Webhook page |
 | `ota` | `ota_update` | Webhook page |
 | `rdp_reset` | `rdp_reset` | Webhook page (Windows) |
+| `execute_shell` | `execute_shell` | Webhook → Advanced |
+| `start_process` | `start_process` | Webhook → Advanced |
+| `free_cpu` | `free_cpu` | Webhook → Advanced |
 | `stop_process` | `stop_process` | Device detail → Running apps |
 | `suspend_process` | `suspend_process` | Device detail → Running apps |
 | `resume_process` | `resume_process` | Device detail → Running apps |
-
-**Not exposed by the portal:** `execute_shell`, `start_process`, `set_process_priority`, `free_cpu` (opaque allow-lists / weak fleet UX).
+| `set_process_priority` | `set_process_priority` | Device detail → Running apps |
 
 ### Restart
 
@@ -218,6 +220,54 @@ From device detail Running apps (admin):
 ```
 
 Delivered with agent fields `pid` and/or `name`, plus `force` for `stop_process` only. At least one of pid/name is required.
+
+### Set process priority
+
+```json
+{
+  "type": "set_process_priority",
+  "processPid": 4212,
+  "processName": "chrome.exe",
+  "processPriority": "low"
+}
+```
+
+`processPriority`: `idle` | `low` | `normal` | `high`.
+
+### Execute shell (advanced)
+
+```json
+{
+  "type": "execute_shell",
+  "shellTarget": "disk-usage",
+  "shellArgs": ""
+}
+```
+
+Target must be in the agent allow-list.
+
+### Start process (advanced)
+
+```json
+{
+  "type": "start_process",
+  "processExecutable": "C:\\Tools\\diag.exe",
+  "processArgs": ""
+}
+```
+
+### Free CPU (advanced)
+
+```json
+{
+  "type": "free_cpu",
+  "freeCpuThreshold": 90,
+  "freeCpuLimit": 3,
+  "freeCpuAction": "suspend"
+}
+```
+
+`freeCpuAction`: `suspend` | `stop` | `kill`.
 
 ### Live delivery requirements
 

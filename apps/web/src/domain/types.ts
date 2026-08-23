@@ -142,14 +142,28 @@ export interface RunningApp {
   memoryMb: number
 }
 
+export const ProcessPriority = {
+  Idle: 'idle',
+  Low: 'low',
+  Normal: 'normal',
+  High: 'high',
+} as const
+
+export type ProcessPriority =
+  (typeof ProcessPriority)[keyof typeof ProcessPriority]
+
 export const CommandType = {
   Restart: 'restart',
   Shutdown: 'shutdown',
   Ota: 'ota',
   RdpReset: 'rdp_reset',
+  ExecuteShell: 'execute_shell',
+  StartProcess: 'start_process',
   StopProcess: 'stop_process',
   SuspendProcess: 'suspend_process',
   ResumeProcess: 'resume_process',
+  SetProcessPriority: 'set_process_priority',
+  FreeCpu: 'free_cpu',
 } as const
 
 export type CommandType = (typeof CommandType)[keyof typeof CommandType]
@@ -182,6 +196,14 @@ export interface QueueCommandInput {
   processPid?: number
   processName?: string
   processForce?: boolean
+  processPriority?: ProcessPriority
+  shellTarget?: string
+  shellArgs?: string
+  processExecutable?: string
+  processArgs?: string
+  freeCpuThreshold?: number
+  freeCpuLimit?: number
+  freeCpuAction?: 'suspend' | 'stop' | 'kill'
 }
 
 export interface Alert {

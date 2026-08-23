@@ -96,9 +96,9 @@ class DiagnosticsService:
             if host:
                 notes.append(
                     f"Agent must listen on the host in webhook_url ({host}) "
-                    "and allow-list restart / shutdown / ota_update / "
-                    "stop_process / suspend_process / resume_process "
-                    "(and rdp_reset if used)."
+                    "and allow-list restart / shutdown / ota_update / execute_shell / "
+                    "start_process / stop_process / suspend_process / resume_process / "
+                    "set_process_priority / free_cpu (and rdp_reset if used)."
                 )
         return notes
 
