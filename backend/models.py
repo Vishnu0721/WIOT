@@ -118,6 +118,29 @@ class CommandIn(BaseModel):
     command: str = Field(min_length=1)
 
 
+class QueuedCommandIn(BaseModel):
+    """A command queued into wiot.device_commands.
+
+    The field names are the platform's, not ours — deviceId, requestedBy,
+    createdAt and note are camelCase because that is what the collection
+    already contains, and renaming them would break every document written
+    before today. `extra="allow"` lets action-specific fields (a pid, a
+    process name, a priority) ride along untouched.
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    deviceId: str
+    type: str = Field(min_length=1)
+    requestedBy: str = ""
+    note: str = ""
+
+    @field_validator("deviceId")
+    @classmethod
+    def _device_id(cls, value: str) -> str:
+        return _validate_device_id(value)
+
+
 class StatusResponse(BaseModel):
     status: Literal["ok", "success", "error"]
     message: str = ""

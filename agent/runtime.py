@@ -16,6 +16,7 @@ import threading
 from datetime import datetime
 
 import collector as collector_module
+import command_channel as channel_module
 import config
 import enrollment
 import local_db
@@ -55,6 +56,12 @@ class AgentRuntime:
             on_sample=self._on_sample,
         )
         self.webhook = webhook_module.WebhookServer(on_event=self._on_webhook_event)
+        # The outbound half of command delivery: reaches this device even
+        # when nothing on the network can reach its webhook.
+        self.channel = channel_module.CommandChannel(
+            on_event=self._on_webhook_event,
+            on_state=self._on_channel_state,
+        )
 
         # Latest observed state, so a newly opened window can render the
         # truth immediately instead of waiting for the next collection tick.
@@ -66,6 +73,7 @@ class AgentRuntime:
         self.last_command_at: str = ""
         self.started_at: datetime | None = None
         self.registered = False
+        self.channel_connected = False
 
         # GUI callbacks; replaced whenever a window attaches.
         self._observers: list = []
@@ -143,7 +151,13 @@ class AgentRuntime:
                 self.cfg["webhook_url"],
             )
             self.start_webhook(self.cfg["webhook_url"])
+            self.channel.start(self.cfg["server_url"])
             self.started_at = datetime.now()
+
+        # Record the intent BEFORE announcing success. If the machine loses
+        # power a moment from now, the fact that the agent was running has
+        # already reached the disk.
+        local_db.mark_started()
 
         self.set_status("syncing")
         self._emit("state", {"running": True})
@@ -197,15 +211,23 @@ class AgentRuntime:
         """Stop every background worker: collection loop, webhook listener,
         and the retry/spool worker that lives inside the collector loop."""
         with self._lock:
-            if not self.is_running and not self.webhook.is_running:
-                return False
+            already_idle = not self.is_running and not self.webhook.is_running
             self.collector.stop()
             self.stop_webhook()
+            self.channel.stop()
             self.started_at = None
             self.registered = False
+            self.channel_connected = False
+
+        # A deliberate stop is the one and only thing that clears the
+        # auto-resume intent — recorded even if the agent was already idle,
+        # so pressing Stop always means "stay stopped after a reboot".
+        local_db.mark_stopped()
+        if already_idle:
+            return False
 
         self.set_status("stopped")
-        logger.log("INFO", "Agent stopped", "Telemetry and webhook stopped")
+        logger.log("INFO", "Agent stopped", "Telemetry, webhook and command channel stopped")
         self._emit("state", {"running": False})
         return True
 
@@ -218,18 +240,30 @@ class AgentRuntime:
             logger.log("INFO", "Webhook listener stopped")
 
     def shutdown(self) -> None:
-        """Final teardown on application exit."""
+        """Final teardown on application exit.
+
+        Deliberately does NOT touch should_auto_resume. Exiting the tray app,
+        logging off and Windows shutting down all land here, and none of them
+        mean "the operator wants telemetry to stay off". Only stop() records
+        that intent.
+        """
         self.collector.stop()
         if self.webhook.is_running:
             self.webhook.stop()
+        self.channel.stop()
 
     # -- configuration passthrough --
 
     def apply_config(self, cfg: dict) -> None:
         """Persist and hot-apply settings without restarting the agent."""
         with self._lock:
+            previous_server = self.cfg.get("server_url")
             self.cfg = cfg
             config.save_config(cfg)
+            # The channel dials one fixed URL for the life of a connection,
+            # so pointing the agent at a different backend has to redial.
+            if cfg["server_url"] != previous_server and self.channel.is_running:
+                self.channel.start(cfg["server_url"])
             self.collector.configure(
                 interval=cfg["collection_interval"],
                 enabled_metrics=cfg["enabled_metrics"],
@@ -265,6 +299,10 @@ class AgentRuntime:
         self.registered = ok
         self._emit("registered", {"ok": ok, "message": message})
 
+    def _on_channel_state(self, connected: bool, detail: str) -> None:
+        self.channel_connected = connected
+        self._emit("channel", {"connected": connected, "detail": detail})
+
     def _on_webhook_event(self, event_type: str, command: str) -> None:
         if event_type == "command_received":
             self.last_command = command
@@ -283,6 +321,8 @@ class AgentRuntime:
             "success_rate": self.collector.success_rate,
             "uptime": self.uptime_seconds(),
             "cpu_count": process_monitor.cpu_count(),
+            "channel_connected": self.channel.is_connected,
+            "should_auto_resume": local_db.should_auto_resume(),
         }
 
 

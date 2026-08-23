@@ -111,20 +111,37 @@ class TelemetryCollector:
                 pass
         if self._thread:
             self._thread.join(timeout=10)
+            if self._thread.is_alive():
+                # The join timed out — a tick can legitimately be mid-scan.
+                # Keep the handle: dropping it would make is_running False
+                # while a collector is still going, and the next start()
+                # would happily run a second one alongside it.
+                logger.log("WARNING", "Collector still stopping",
+                           "The collection loop did not finish within 10s")
+                return
         self._thread = None
+        self._loop = None
+        self._stop_event = None
 
     # -- internals: everything below runs on the collector thread --
 
     def _run(self) -> None:
-        self._loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(self._loop)
-        self._stop_event = asyncio.Event()
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        stop_event = asyncio.Event()
+        self._loop = loop
+        self._stop_event = stop_event
         try:
-            self._loop.run_until_complete(self._collect_forever())
+            # The event is passed down rather than read off `self` inside the
+            # loop. If a previous run's thread outlives its stop() (its join
+            # can time out during a slow process scan), the attribute already
+            # points at the NEW run's event, and awaiting an event bound to a
+            # different loop raises. Each run therefore holds its own.
+            loop.run_until_complete(self._collect_forever(stop_event))
         finally:
-            self._loop.close()
+            loop.close()
 
-    async def _collect_forever(self) -> None:
+    async def _collect_forever(self, stop_event: asyncio.Event) -> None:
         with self._lock:
             interval = self._interval
         logger.log("INFO", "Agent started", f"Collecting every {interval}s")
@@ -133,7 +150,7 @@ class TelemetryCollector:
         # otherwise every process would report 0% in that first document.
         await asyncio.to_thread(process_monitor.prime)
 
-        while not self._stop_event.is_set():
+        while not stop_event.is_set():
             with self._lock:
                 interval = self._interval
                 enabled = dict(self._enabled_metrics)
@@ -143,8 +160,8 @@ class TelemetryCollector:
             if not registered:
                 await self._register(webhook_url)
 
-            await self._tick(enabled)
-            await self._interruptible_sleep()
+            await self._tick(enabled, stop_event)
+            await self._interruptible_sleep(stop_event)
 
         logger.log("INFO", "Agent stopped", "Telemetry collection stopped")
 
@@ -159,7 +176,7 @@ class TelemetryCollector:
         if self.on_registered:
             self.on_registered(result.ok, result.message)
 
-    async def _tick(self, enabled: dict) -> None:
+    async def _tick(self, enabled: dict, stop_event: asyncio.Event) -> None:
         try:
             payload = await metrics.collect_metrics(enabled)
         except Exception as e:
@@ -184,7 +201,7 @@ class TelemetryCollector:
                 "ERROR", "Local storage unavailable", self.store.last_error or "could not save sample"
             )
 
-        result = await self._upload_pending()
+        result = await self._upload_pending(stop_event)
         when = datetime.now()
 
         if result.ok:
@@ -211,7 +228,7 @@ class TelemetryCollector:
         if self.on_upload:
             self.on_upload(when, result.ok, result.message)
 
-    async def _upload_pending(self):
+    async def _upload_pending(self, stop_event: asyncio.Event):
         """Send unsent samples oldest-first, marking each uploaded only after
         the backend confirms it.
 
@@ -225,7 +242,7 @@ class TelemetryCollector:
         had_backlog = False
 
         for _ in range(FLUSH_BATCHES_PER_TICK):
-            if self._stop_event.is_set():
+            if stop_event.is_set():
                 break
             batch = await asyncio.to_thread(self.store.pending, UPLOAD_BATCH)
             if not batch:
@@ -235,7 +252,7 @@ class TelemetryCollector:
 
             delivered: list[int] = []
             for row_id, payload in batch:
-                if self._stop_event.is_set():
+                if stop_event.is_set():
                     break
                 result = await self.client.send_telemetry(payload)
                 last = result
@@ -286,7 +303,7 @@ class TelemetryCollector:
                 interval=300.0,
             )
 
-    async def _interruptible_sleep(self) -> None:
+    async def _interruptible_sleep(self, stop_event: asyncio.Event) -> None:
         """Wait out the collection interval, re-reading it every second.
 
         Re-reading matters: if the interval is lowered while we are already
@@ -295,14 +312,14 @@ class TelemetryCollector:
         change applies within ~1s in either direction.
         """
         waited = 0.0
-        while not self._stop_event.is_set():
+        while not stop_event.is_set():
             with self._lock:
                 target = self._interval
             if waited >= target:
                 return
             step = min(1.0, target - waited)
             try:
-                await asyncio.wait_for(self._stop_event.wait(), timeout=step)
+                await asyncio.wait_for(stop_event.wait(), timeout=step)
                 return  # stop requested
             except asyncio.TimeoutError:
                 pass

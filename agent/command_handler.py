@@ -56,7 +56,7 @@ async def handle_command(payload, on_event=None) -> CommandOutcome:
 
     command_name = payload.get("command", "unknown")
     label = guardrails.command_label(command_name)
-    logger.log("INFO", f"Command received: {label}")
+    logger.log("INFO", f"Command received: {label}", _provenance(payload))
     if on_event:
         on_event("command_received", label)
 
@@ -76,41 +76,23 @@ async def handle_command(payload, on_event=None) -> CommandOutcome:
     return CommandOutcome(success, message, 200, our_id)
 
 
-# --- translation from the platform's command document -------------------
+def _provenance(payload: dict) -> str:
+    """Who asked for this and why, for the device's own activity log.
 
-# The document in wiot.device_commands uses `type` for the action and may
-# carry action-specific fields alongside it. Anything not listed here is
-# passed straight through to guardrails, which rejects what it does not
-# recognise — no command bypasses the allowlist by way of this mapping.
-_TYPE_ALIASES = {
-    "reboot": "restart",
-    "restart_device": "restart",
-    "shutdown_device": "shutdown",
-    "kill_process": "stop_process",
-    "terminate_process": "stop_process",
-    "run_command": "execute_shell",
-    "shell": "execute_shell",
-}
-
-# Document keys that describe the request itself rather than the action.
-_ENVELOPE_KEYS = {"id", "_id", "deviceId", "device_id", "type", "status",
-                  "requestedBy", "createdAt", "updatedAt", "note", "result",
-                  "dispatchedAt", "completedAt"}
-
-
-def payload_from_document(document: dict) -> dict:
-    """Turn a device_commands document into a command payload.
-
-    Envelope fields (id, requestedBy, createdAt, note, ...) are dropped from
-    the action payload but preserved by the caller — they belong to the
-    request record, not to the thing being executed.
+    A command dispatched from the platform carries `command_ref`, built from
+    the fields the platform owns. Surfacing `requestedBy` and `note` here is
+    the point of carrying them end-to-end: someone reading this machine's log
+    can see why its RDP service was reset without going to another system.
     """
-    command_type = str(document.get("type", "")).strip().lower()
-    payload = {"command": _TYPE_ALIASES.get(command_type, command_type)}
+    ref = payload.get("command_ref")
+    if not isinstance(ref, dict):
+        return ""
 
-    for key, value in document.items():
-        if key not in _ENVELOPE_KEYS:
-            payload[key] = value
-
-    payload["device_id"] = document.get("deviceId") or document.get("device_id")
-    return payload
+    parts = []
+    if ref.get("requestedBy"):
+        parts.append(f"requested by {ref['requestedBy']}")
+    if ref.get("id"):
+        parts.append(f"command {ref['id']}")
+    if ref.get("note"):
+        parts.append(f"note: {ref['note']}")
+    return "; ".join(parts)

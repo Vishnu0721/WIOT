@@ -24,6 +24,7 @@ import uvicorn
 from fastapi import FastAPI, Header, Request
 from fastapi.responses import JSONResponse
 
+import command_handler
 import config
 import guardrails
 import process_monitor
@@ -189,9 +190,44 @@ def _free_cpu(normalized: dict) -> tuple[bool, str]:
     return bool(acted), message
 
 
-def _execute(normalized: dict) -> tuple[bool, str]:
+def _rdp_reset(is_windows: bool) -> tuple[bool, str]:
+    """Restart the remote-desktop service.
+
+    Fixed argv, no shell, no caller-supplied arguments. Needs administrator
+    (or root) rights; without them the service manager refuses and that
+    refusal is reported rather than swallowed, because an operator who asked
+    for a reset needs to know it did not happen.
+    """
+    if is_windows:
+        # TermService's dependents must come down with it or the stop is refused.
+        argv_stop = ["net", "stop", "TermService", "/y"]
+        argv_start = ["net", "start", "TermService"]
+    else:
+        argv_stop = ["systemctl", "restart", "xrdp"]
+        argv_start = None
+
+    result = subprocess.run(argv_stop, capture_output=True, timeout=60, text=True)
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout or "").strip()[:400]
+        return False, f"Could not stop the remote desktop service: {detail or 'access denied'}"
+
+    if argv_start is None:
+        return True, "Remote desktop service restarted"
+
+    result = subprocess.run(argv_start, capture_output=True, timeout=60, text=True)
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout or "").strip()[:400]
+        # Worse than a no-op: RDP is now down. Say so loudly.
+        return False, f"Remote desktop service stopped but did NOT restart: {detail}"
+    return True, "Remote desktop service restarted; existing sessions were disconnected"
+
+
+def execute_normalized(normalized: dict) -> tuple[bool, str]:
     """Runs on a worker thread. `normalized` was already produced and
     approved by guardrails.validate() — this function trusts it.
+
+    Reached only through command_handler.handle_command(); it is not called
+    directly by any transport.
     """
     command = normalized["command"]
     is_windows = platform.system() == "Windows"
@@ -229,6 +265,9 @@ def _execute(normalized: dict) -> tuple[bool, str]:
 
         if command == "free_cpu":
             return _free_cpu(normalized)
+
+        if command == "rdp_reset":
+            return _rdp_reset(is_windows)
 
         if command == "ota_update":
             # Deliberately does not download-and-run the package. Fetching a
@@ -307,37 +346,15 @@ class WebhookServer:
                 logger.log("WARNING", "Command rejected", "Request body was not valid JSON")
                 return JSONResponse(status_code=400, content={"error": "invalid JSON body"})
 
-            if not isinstance(payload, dict):
-                logger.log("WARNING", "Command rejected", "Payload must be a JSON object")
-                return JSONResponse(status_code=400, content={"error": "payload must be an object"})
-
-            # Device targeting: refuse anything addressed to another device.
-            target_id = payload.get("device_id")
-            our_id = get_device_id()
-            if target_id is not None and target_id != our_id:
-                logger.log("WARNING", "Command rejected", f"Addressed to another device: {target_id}")
-                return JSONResponse(
-                    status_code=409,
-                    content={"error": "device_id mismatch", "this_device": our_id},
-                )
-
-            command_name = payload.get("command", "unknown")
-            label = guardrails.command_label(command_name)
-            logger.log("INFO", f"Command received: {label}")
-            if self.on_event:
-                self.on_event("command_received", label)
-
-            result = guardrails.validate(payload)
-            if not result.allowed:
-                logger.log("WARNING", f"Command rejected: {label}", result.reason)
-                return JSONResponse(status_code=403, content={"error": result.reason})
-
-            success, message = await asyncio.to_thread(_execute, result.normalized)
-            if success:
-                logger.log("INFO", f"Command executed: {label}", message)
-            else:
-                logger.log("ERROR", f"Command failed: {label}", message)
-            return {"success": success, "message": message, "device_id": our_id}
+            # Everything past this point is the shared command path, which
+            # the WebSocket channel uses too. Targeting, guardrails and
+            # execution live there and only there.
+            outcome = await command_handler.handle_command(payload, self.on_event)
+            if outcome.status_code != 200:
+                body = {"error": outcome.message}
+                body.update(outcome.extra)
+                return JSONResponse(status_code=outcome.status_code, content=body)
+            return outcome.as_dict()
 
         return app
 

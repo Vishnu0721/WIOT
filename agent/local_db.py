@@ -64,7 +64,24 @@ CREATE TABLE IF NOT EXISTS activity_logs (
 );
 
 CREATE INDEX IF NOT EXISTS idx_activity_timestamp ON activity_logs(timestamp);
+
+-- Lifecycle state that must survive a reboot or a power cut. Deliberately a
+-- key/value table: it holds operational facts only, never credentials.
+CREATE TABLE IF NOT EXISTS agent_state (
+    key TEXT PRIMARY KEY,
+    value TEXT,
+    updated_at TEXT NOT NULL
+);
 """
+
+# Keys used in agent_state. `should_auto_resume` is the record of intent: it
+# becomes true when the agent is started and false ONLY when a person stops
+# it. Windows shutting the machine down, a crash, or a power cut all leave it
+# untouched, which is exactly what makes "was it running before?" answerable
+# after the fact.
+STATE_AUTO_RESUME = "should_auto_resume"
+STATE_LAST_STARTED = "agent_last_started_at"
+STATE_LAST_STOPPED = "agent_last_stopped_at"
 
 
 class LocalStoreError(RuntimeError):
@@ -325,6 +342,63 @@ class LocalStore:
         except sqlite3.Error:
             return 0
 
+    # -- agent lifecycle state --
+
+    def get_state(self, key: str, default=None):
+        """Read one lifecycle value. Returns `default` if unset or unreadable."""
+        if not self._ready and not self.initialize():
+            return default
+        try:
+            row = self.conn.execute(
+                "SELECT value FROM agent_state WHERE key = ?", (key,)
+            ).fetchone()
+        except sqlite3.Error as e:
+            self.last_error = str(e)
+            return default
+        return default if row is None else row["value"]
+
+    def set_state(self, key: str, value) -> bool:
+        """Write one lifecycle value.
+
+        The connection is in autocommit mode with synchronous=FULL, so this
+        has reached the disk by the time it returns — a power cut immediately
+        afterwards cannot lose the intent that was just recorded.
+        """
+        if not self._ready and not self.initialize():
+            return False
+        try:
+            self.conn.execute(
+                "INSERT INTO agent_state (key, value, updated_at) VALUES (?,?,?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value, "
+                "updated_at = excluded.updated_at",
+                (key, None if value is None else str(value), _utc_now()),
+            )
+            return True
+        except sqlite3.Error as e:
+            self.last_error = str(e)
+            return False
+
+    def get_flag(self, key: str, default: bool = False) -> bool:
+        raw = self.get_state(key)
+        if raw is None:
+            return default
+        return str(raw).strip().lower() in ("1", "true", "yes", "on")
+
+    def set_flag(self, key: str, value: bool) -> bool:
+        return self.set_state(key, "1" if value else "0")
+
+    def all_state(self) -> dict:
+        """Every lifecycle key — used by diagnostics and the tests."""
+        if not self._ready and not self.initialize():
+            return {}
+        try:
+            rows = self.conn.execute(
+                "SELECT key, value, updated_at FROM agent_state ORDER BY key"
+            ).fetchall()
+            return {r["key"]: {"value": r["value"], "updated_at": r["updated_at"]} for r in rows}
+        except sqlite3.Error:
+            return {}
+
 
 def _as_json(value):
     if value is None:
@@ -348,3 +422,32 @@ def get_store() -> LocalStore:
 
 def initialize() -> bool:
     return _store.initialize()
+
+
+# -- auto-resume intent -------------------------------------------------
+#
+# These three functions are the whole contract for "should the agent come
+# back after a reboot?". Nothing else writes STATE_AUTO_RESUME, so there is
+# exactly one place to look when the answer is surprising.
+
+
+def mark_started() -> None:
+    """Record that the agent is running and should resume after a reboot."""
+    _store.set_flag(STATE_AUTO_RESUME, True)
+    _store.set_state(STATE_LAST_STARTED, _utc_now())
+
+
+def mark_stopped() -> None:
+    """Record a deliberate stop. This is the ONLY thing that clears the
+    auto-resume intent — not closing the window, not Windows shutting down."""
+    _store.set_flag(STATE_AUTO_RESUME, False)
+    _store.set_state(STATE_LAST_STOPPED, _utc_now())
+
+
+def should_auto_resume() -> bool:
+    """True when the agent was running the last time anybody said so.
+
+    Defaults to False, so a fresh install does not start collecting before
+    the user has ever pressed Start.
+    """
+    return _store.get_flag(STATE_AUTO_RESUME, default=False)

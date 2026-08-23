@@ -17,6 +17,10 @@ DATABASE_NAME = os.getenv("DATABASE_NAME", "wiot")
 TELEMETRY_COLLECTION = os.getenv("TELEMETRY_COLLECTION", "telemetry")
 DEVICES_COLLECTION = os.getenv("DEVICES_COLLECTION", "devices")
 COMMANDS_COLLECTION = os.getenv("COMMANDS_COLLECTION", "commands")
+# The queue the Unified Web Platform writes into. Distinct from
+# COMMANDS_COLLECTION, which is this backend's own audit log of what it
+# dispatched: one is the inbox, the other is the record.
+DEVICE_COMMANDS_COLLECTION = os.getenv("DEVICE_COMMANDS_COLLECTION", "device_commands")
 
 _client: AsyncIOMotorClient | None = None
 
@@ -70,6 +74,11 @@ def commands():
     return get_db()[COMMANDS_COLLECTION]
 
 
+def device_commands():
+    """wiot.device_commands — the pending-command queue the watcher reads."""
+    return get_db()[DEVICE_COMMANDS_COLLECTION]
+
+
 
 async def ping() -> bool:
     """True when the database answers. Never raises — callers use it to
@@ -93,3 +102,12 @@ async def ensure_indexes() -> None:
     await devices().create_index("token_hash", sparse=True)
     await telemetry().create_index([("device_id", 1), ("timestamp", -1)])
     await commands().create_index([("device_id", 1), ("created_at", -1)])
+    # The watcher's polling query is exactly this: pending commands, oldest
+    # first. Without the index it degrades into a collection scan on every
+    # poll, which at a one-second interval is the difference between a cheap
+    # background task and a permanent load on the cluster.
+    await device_commands().create_index([("status", 1), ("createdAt", 1)])
+    await device_commands().create_index([("deviceId", 1), ("status", 1)])
+    # `id` is the platform's own identifier, distinct from Mongo's _id.
+    # Unique+sparse so a re-submitted command cannot silently become two.
+    await device_commands().create_index("id", unique=True, sparse=True)

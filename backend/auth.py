@@ -92,6 +92,28 @@ async def require_device(authorization: str | None = Header(default=None)) -> di
     return device
 
 
+async def authenticate_device_token(token: str) -> dict:
+    """Same check as require_device, without the HTTP dependency machinery.
+
+    A WebSocket handshake cannot raise HTTPException usefully — there is no
+    response body to put a detail in — so the socket route needs the lookup
+    on its own and closes with a status code instead. Sharing this function
+    keeps the two paths from drifting apart.
+
+    Raises PermissionError with a human-readable reason; lets database
+    failures propagate, because "the database is down" must never be
+    reported to a device as "your token is bad".
+    """
+    device = await database.devices().find_one({"token_hash": hash_token(token)})
+    if device is None:
+        raise PermissionError("Invalid device token")
+
+    state = device.get("token_status", "active")
+    if state != "active":
+        raise PermissionError(f"This device has been {state}")
+    return device
+
+
 async def require_admin(authorization: str | None = Header(default=None)) -> str:
     """FastAPI dependency for operator-only endpoints (device management,
     telemetry queries, command dispatch)."""

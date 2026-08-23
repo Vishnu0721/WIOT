@@ -27,6 +27,7 @@ ALLOWED_COMMANDS = {
     "set_process_priority",
     "free_cpu",
     "ota_update",
+    "rdp_reset",
 }
 
 # CPU-relief tuning. `free_cpu` picks its own targets, so it is bounded on
@@ -60,6 +61,7 @@ COMMAND_LABELS = {
     "set_process_priority": "Set Process Priority",
     "free_cpu": "Free CPU",
     "ota_update": "OTA Update",
+    "rdp_reset": "Reset Remote Desktop Service",
 }
 
 
@@ -362,6 +364,17 @@ def _validate_ota_update(payload: dict) -> GuardrailResult:
     )
 
 
+def _validate_rdp_reset(payload: dict) -> GuardrailResult:
+    """Restart the remote-desktop service so a wedged session can be re-established.
+
+    Takes no caller-supplied arguments at all: the service name is fixed per
+    platform, so there is nothing here for a command author to steer. It is
+    disruptive by nature — any live RDP session is dropped — which is the
+    point of the command, but it means it is never a silent operation.
+    """
+    return GuardrailResult(True, normalized={"command": "rdp_reset"})
+
+
 _VALIDATORS = {
     "restart": lambda payload: _validate_restart_or_shutdown("restart", payload),
     "shutdown": lambda payload: _validate_restart_or_shutdown("shutdown", payload),
@@ -373,6 +386,7 @@ _VALIDATORS = {
     "set_process_priority": _validate_set_priority,
     "free_cpu": _validate_free_cpu,
     "ota_update": _validate_ota_update,
+    "rdp_reset": _validate_rdp_reset,
 }
 
 
