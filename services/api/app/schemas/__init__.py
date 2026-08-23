@@ -52,8 +52,12 @@ class CepOperator(str, Enum):
 
 class CommandType(str, Enum):
     RESTART = "restart"
+    SHUTDOWN = "shutdown"
     OTA = "ota"
     RDP_RESET = "rdp_reset"
+    STOP_PROCESS = "stop_process"
+    SUSPEND_PROCESS = "suspend_process"
+    RESUME_PROCESS = "resume_process"
 
 
 class CommandStatus(str, Enum):
@@ -236,6 +240,10 @@ class CommandCreateIn(BaseModel):
     ota_version: str | None = Field(default=None, alias="otaVersion", max_length=32)
     ota_url: str | None = Field(default=None, alias="otaUrl", max_length=2048)
     ota_sha256: str | None = Field(default=None, alias="otaSha256", max_length=64)
+    # Process commands — agent accepts pid and/or name.
+    process_pid: int | None = Field(default=None, alias="processPid", ge=1)
+    process_name: str | None = Field(default=None, alias="processName", max_length=260)
+    process_force: bool | None = Field(default=None, alias="processForce")
 
     model_config = ConfigDict(populate_by_name=True)
 

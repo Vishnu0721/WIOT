@@ -251,6 +251,27 @@ def map_doc_to_metric_samples(doc: dict[str, Any], device_id: str) -> list[Metri
     return samples
 
 
+def _positive_pid(raw: Any) -> int | None:
+    """Real OS pid only — never invent placeholders (process commands target pid)."""
+    if raw is None or raw == "":
+        return None
+    try:
+        pid = int(raw)
+    except (TypeError, ValueError):
+        return None
+    return pid if pid >= 1 else None
+
+
+def _finite_float(raw: Any, default: float = 0.0) -> float:
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return default
+    if value != value:  # NaN
+        return default
+    return value
+
+
 def map_doc_to_running_apps(doc: dict[str, Any]) -> list[RunningAppOut]:
     apps_block = doc.get("running_applications")
     names: list[Any] = []
@@ -262,19 +283,16 @@ def map_doc_to_running_apps(doc: dict[str, Any]) -> list[RunningAppOut]:
         names = apps_block
 
     result: list[RunningAppOut] = []
-    for index, entry in enumerate(names[:150]):
-        if isinstance(entry, dict):
-            label = str(entry.get("name") or entry.get("process") or "").strip()
-            pid = int(entry.get("pid") or index + 1)
-            cpu = float(entry.get("cpuPercent") or entry.get("cpu_percent") or 0)
-            mem = float(entry.get("memoryMb") or entry.get("memory_mb") or 0)
-        else:
-            label = str(entry).strip()
-            pid = index + 1
-            cpu = 0.0
-            mem = 0.0
-        if not label:
+    for entry in names[:150]:
+        # Name-only strings have no pid — omit rather than fabricate (unsafe for stop/suspend).
+        if not isinstance(entry, dict):
             continue
+        label = str(entry.get("name") or entry.get("process") or "").strip()
+        pid = _positive_pid(entry.get("pid"))
+        if not label or pid is None:
+            continue
+        cpu = _finite_float(entry.get("cpuPercent") or entry.get("cpu_percent"))
+        mem = _finite_float(entry.get("memoryMb") or entry.get("memory_mb"))
         result.append(
             RunningAppOut(
                 name=label,

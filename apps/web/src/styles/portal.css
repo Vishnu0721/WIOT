@@ -809,12 +809,17 @@
   .command-grid {
     grid-template-columns: 1fr 1fr;
     grid-template-areas:
-      'restart rdp'
+      'restart shutdown'
+      'rdp rdp'
       'ota ota';
   }
 
   .command-card--restart {
     grid-area: restart;
+  }
+
+  .command-card--shutdown {
+    grid-area: shutdown;
   }
 
   .command-card--rdp {

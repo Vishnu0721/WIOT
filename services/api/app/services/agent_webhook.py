@@ -4,10 +4,17 @@ Matches the osagent contract:
   POST {webhook_url}/command
   Header: X-Auth-Token (optional if agent has WEBHOOK_AUTH_TOKEN unset)
   Body:
-    restart:    { "command": "restart", "device_id": "…", "command_id": "…" }
-    ota:        { "command": "ota_update", "device_id": "…", "command_id", "version", "url", "sha256" }
-    rdp_reset:  { "command": "rdp_reset", "device_id": "…", "command_id": "…" }
-                (agent must allow-list rdp_reset — may 403 until teammate ships it)
+    restart:          { "command": "restart", "device_id": "…", "command_id": "…" }
+    shutdown:         { "command": "shutdown", "device_id": "…", "command_id": "…" }
+    ota:              { "command": "ota_update", "device_id": "…", "command_id", "version", "url", "sha256" }
+    rdp_reset:        { "command": "rdp_reset", "device_id": "…", "command_id": "…" }
+                      (may 403 if agent does not allow-list it)
+    stop_process:     { "command": "stop_process", "device_id", "command_id", "pid"|"name", "force"? }
+    suspend_process:  { "command": "suspend_process", "device_id", "command_id", "pid"|"name" }
+    resume_process:   { "command": "resume_process", "device_id", "command_id", "pid"|"name" }
+
+Portal does not expose execute_shell / start_process / set_process_priority / free_cpu
+(allow-list opaque or weak fleet UX).
 
 `command_id` is additive so the agent can ignore duplicate deliveries. Do not retry
 after the POST may have reached the agent (timeouts are not retried).
@@ -61,11 +68,27 @@ class OtaPackage:
 
 
 @dataclass(frozen=True)
+class ProcessTarget:
+    pid: int | None = None
+    name: str | None = None
+    force: bool = False
+
+
+@dataclass(frozen=True)
 class AgentDeliveryResult:
     ok: bool
     status_code: int | None
     message: str
     agent_body: dict[str, Any] | None = None
+
+
+_PROCESS_COMMANDS = frozenset(
+    {
+        CommandType.STOP_PROCESS,
+        CommandType.SUSPEND_PROCESS,
+        CommandType.RESUME_PROCESS,
+    }
+)
 
 
 def _normalize_webhook_base(url: str) -> str:
@@ -123,13 +146,36 @@ def validate_ota_package(
     return OtaPackage(version=ver, url=package_url, sha256=digest)
 
 
+def validate_process_target(
+    *,
+    pid: int | None,
+    name: str | None,
+    force: bool | None = None,
+) -> ProcessTarget:
+    """Require pid and/or process name for stop/suspend/resume."""
+    clean_name = (name or "").strip()
+    if pid is None and not clean_name:
+        raise ValueError("Process commands require processPid and/or processName.")
+    if pid is not None and pid < 1:
+        raise ValueError("processPid must be a positive integer.")
+    return ProcessTarget(pid=pid, name=clean_name or None, force=bool(force))
+
+
 def _portal_type_to_agent_command(command_type: CommandType) -> str | None:
     if command_type == CommandType.RESTART:
         return "restart"
+    if command_type == CommandType.SHUTDOWN:
+        return "shutdown"
     if command_type == CommandType.OTA:
         return "ota_update"
     if command_type == CommandType.RDP_RESET:
         return "rdp_reset"
+    if command_type == CommandType.STOP_PROCESS:
+        return "stop_process"
+    if command_type == CommandType.SUSPEND_PROCESS:
+        return "suspend_process"
+    if command_type == CommandType.RESUME_PROCESS:
+        return "resume_process"
     return None
 
 
@@ -235,6 +281,7 @@ def deliver_command_to_agent(
     command_type: CommandType,
     settings: Settings | None = None,
     ota: OtaPackage | None = None,
+    process: ProcessTarget | None = None,
     command_id: str | None = None,
 ) -> AgentDeliveryResult:
     """POST the command to the registered agent webhook listener."""
@@ -255,6 +302,13 @@ def deliver_command_to_agent(
             ok=False,
             status_code=None,
             message="OTA delivery requires version, https url, and sha256.",
+        )
+
+    if command_type in _PROCESS_COMMANDS and process is None:
+        return AgentDeliveryResult(
+            ok=False,
+            status_code=None,
+            message="Process commands require a pid and/or process name.",
         )
 
     target = resolve_agent_webhook_target(portal_device_id, cfg)
@@ -289,6 +343,13 @@ def deliver_command_to_agent(
                 "sha256": ota.sha256,
             }
         )
+    if process is not None:
+        if process.pid is not None:
+            payload["pid"] = process.pid
+        if process.name:
+            payload["name"] = process.name
+        if command_type == CommandType.STOP_PROCESS:
+            payload["force"] = process.force
 
     timeout = httpx.Timeout(cfg.agent_webhook_timeout_seconds, connect=3.0)
     client = _get_http_client()

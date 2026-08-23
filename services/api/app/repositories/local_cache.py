@@ -93,15 +93,37 @@ class LocalFleetCache:
         return cleaned[:120] or "unknown"
 
     def clear_all(self) -> None:
-        """Remove all fleet snapshots (used when cache was poisoned with demo data)."""
+        """Remove fleet snapshots. Prefer per-file deletes — OneDrive often locks rmtree."""
         if not self.root.exists():
             return
-        try:
-            with _lock:
-                shutil.rmtree(self.root)
+        removed = 0
+        failed = 0
+        with _lock:
+            # Deepest paths first so files go before parents.
+            paths = sorted(self.root.rglob("*"), key=lambda p: len(p.parts), reverse=True)
+            for path in paths:
+                try:
+                    if path.is_file():
+                        path.unlink(missing_ok=True)
+                        removed += 1
+                    elif path.is_dir():
+                        path.rmdir()
+                except OSError:
+                    failed += 1
+            try:
+                if self.root.exists():
+                    shutil.rmtree(self.root, ignore_errors=True)
+            except OSError:
+                failed += 1
+        if failed:
+            logger.warning(
+                "Fleet cache clear partial (%s removed, %s locked) at %s",
+                removed,
+                failed,
+                self.root,
+            )
+        else:
             logger.info("Cleared local fleet cache at %s", self.root)
-        except OSError as exc:
-            logger.warning("Could not clear fleet cache: %s", exc)
 
     def write_json(
         self,

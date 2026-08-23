@@ -121,6 +121,18 @@ export class MockDeviceService implements IDeviceService {
         )
       }
     }
+    if (
+      input.type === 'stop_process' ||
+      input.type === 'suspend_process' ||
+      input.type === 'resume_process'
+    ) {
+      if (!input.processPid && !input.processName?.trim()) {
+        return fail(
+          'COMMAND_UNSUPPORTED',
+          'Process commands require processPid and/or processName.',
+        )
+      }
+    }
     const command: DeviceCommand = {
       id: `cmd-mock-${Date.now().toString(16)}`,
       deviceId,

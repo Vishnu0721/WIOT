@@ -144,8 +144,12 @@ export interface RunningApp {
 
 export const CommandType = {
   Restart: 'restart',
+  Shutdown: 'shutdown',
   Ota: 'ota',
   RdpReset: 'rdp_reset',
+  StopProcess: 'stop_process',
+  SuspendProcess: 'suspend_process',
+  ResumeProcess: 'resume_process',
 } as const
 
 export type CommandType = (typeof CommandType)[keyof typeof CommandType]
@@ -175,6 +179,9 @@ export interface QueueCommandInput {
   otaVersion?: string
   otaUrl?: string
   otaSha256?: string
+  processPid?: number
+  processName?: string
+  processForce?: boolean
 }
 
 export interface Alert {

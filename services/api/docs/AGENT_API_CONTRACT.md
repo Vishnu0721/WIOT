@@ -9,13 +9,13 @@ OS agent ──HTTP──► osagent backend ──write──► MongoDB Atlas
                                               (telemetry, devices, …)
 Portal web ──JWT──► services/api ──read──────► same Atlas
                          │
-                         └── Restart ──POST──► agent webhook_url/command
+                         └── Commands ──POST──► agent webhook_url/command
 ```
 
 | Path | Role |
 |------|------|
 | **osagent backend** | Live agent ingest + device register (`webhook_url`) |
-| **`services/api` (this repo, `main`)** | Portal auth, fleet reads, alerts/CEP, Restart delivery, `portal_commands` |
+| **`services/api` (this repo, `main`)** | Portal auth, fleet reads, alerts/CEP, command delivery, `portal_commands` |
 | **`POST /api/v1/telemetry/batch`** | Demo / smoke ingest into **memory only** — not the Atlas write path agents use in production |
 
 Shared truth for the fleet UI is **Atlas**, not a single HTTP ingest API.
@@ -129,6 +129,20 @@ Portal/admin:
 
 `POST /api/v1/devices/{deviceId}/commands`
 
+Portal exposes only the fleet-useful subset of the agent allow-list:
+
+| Portal `type` | Agent `command` | UI surface |
+|---------------|-----------------|------------|
+| `restart` | `restart` | Webhook page |
+| `shutdown` | `shutdown` | Webhook page |
+| `ota` | `ota_update` | Webhook page |
+| `rdp_reset` | `rdp_reset` | Webhook page (Windows) |
+| `stop_process` | `stop_process` | Device detail → Running apps |
+| `suspend_process` | `suspend_process` | Device detail → Running apps |
+| `resume_process` | `resume_process` | Device detail → Running apps |
+
+**Not exposed by the portal:** `execute_shell`, `start_process`, `set_process_priority`, `free_cpu` (opaque allow-lists / weak fleet UX).
+
 ### Restart
 
 ```json
@@ -140,6 +154,14 @@ Delivered as `{ "command": "restart", "device_id": "<WIOT-…>", "command_id": "
 The agent should treat `command_id` as optional and **ignore a duplicate id** (portal retries only connection failures, not timeouts).
 
 `webhook_url` in Mongo should be the listener **base** (`http://127.0.0.1:5000`) **or** already include `/command`. The portal posts to `/command` once — it will not produce `/command/command`.
+
+### Shutdown
+
+```json
+{ "type": "shutdown" }
+```
+
+Delivered as `{ "command": "shutdown", "device_id": "<WIOT-…>", "command_id": "<portal-cmd-id>" }`.
 
 ### OTA update
 
@@ -173,6 +195,29 @@ Agent OTA remains **stage-only** (does not auto-install) per osagent guardrails.
 Delivered as `{ "command": "rdp_reset", "device_id": "<WIOT-…>", "command_id": "<portal-cmd-id>" }`.
 
 **Teammate action required:** add `rdp_reset` to the OS agent `ALLOWED_COMMANDS` / validators and implement a safe Windows RDP listener reset. Until then the agent returns 403 and the portal shows that rejection.
+
+### Process stop / suspend / resume
+
+From device detail Running apps (admin):
+
+```json
+{
+  "type": "stop_process",
+  "processPid": 4212,
+  "processName": "chrome.exe",
+  "processForce": false
+}
+```
+
+```json
+{ "type": "suspend_process", "processPid": 4212, "processName": "chrome.exe" }
+```
+
+```json
+{ "type": "resume_process", "processPid": 4212, "processName": "chrome.exe" }
+```
+
+Delivered with agent fields `pid` and/or `name`, plus `force` for `stop_process` only. At least one of pid/name is required.
 
 ### Live delivery requirements
 

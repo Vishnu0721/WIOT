@@ -98,9 +98,10 @@ export function SettingsPage() {
             <div className="webhook-info">
               <p>
                 On the Devices list, open a row’s ⋮ menu and choose Webhook to
-                send Restart, OTA (with package metadata), or Reset RDP. OTA
-                needs an HTTPS host the agent allow-lists; RDP requires the
-                agent to allow-list <code>rdp_reset</code>.
+                send Restart, Shutdown, OTA (with package metadata), or Reset
+                RDP. Process stop / suspend / resume live on device detail →
+                Running apps. OTA needs an HTTPS host the agent allow-lists;
+                RDP requires the agent to allow-list <code>rdp_reset</code>.
               </p>
             </div>
           </section>

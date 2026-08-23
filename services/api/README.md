@@ -1,6 +1,6 @@
 # wIoT API (`services/api`)
 
-Portal FastAPI: JWT auth, Atlas fleet reads, alerts/CEP, Restart delivery to OS agent webhooks, and `portal_commands` history.
+Portal FastAPI: JWT auth, Atlas fleet reads, alerts/CEP, command delivery to OS agent webhooks, and `portal_commands` history.
 
 ## What this service owns vs the OS agent
 

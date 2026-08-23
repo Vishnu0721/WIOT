@@ -21,8 +21,10 @@ from app.schemas import (
 )
 from app.services.agent_webhook import (
     OtaPackage,
+    ProcessTarget,
     deliver_command_to_agent,
     validate_ota_package,
+    validate_process_target,
 )
 from app.services.device_service import DeviceService
 
@@ -86,14 +88,38 @@ class CommandService:
                 status_code=400,
             ) from exc
 
+    def _resolve_process(self, payload: CommandCreateIn) -> ProcessTarget | None:
+        if payload.type not in {
+            CommandType.STOP_PROCESS,
+            CommandType.SUSPEND_PROCESS,
+            CommandType.RESUME_PROCESS,
+        }:
+            return None
+        try:
+            return validate_process_target(
+                pid=payload.process_pid,
+                name=payload.process_name,
+                force=payload.process_force,
+            )
+        except ValueError as exc:
+            raise AppError(
+                "COMMAND_UNSUPPORTED",
+                str(exc),
+                status_code=400,
+            ) from exc
+
     def _assert_deliverable(
         self,
         payload: CommandCreateIn,
         device: DeviceOut,
         *,
         ota: OtaPackage | None,
+        process: ProcessTarget | None,
     ) -> None:
         if payload.type == CommandType.RESTART:
+            return
+
+        if payload.type == CommandType.SHUTDOWN:
             return
 
         if payload.type == CommandType.OTA:
@@ -114,6 +140,19 @@ class CommandService:
                 )
             return
 
+        if payload.type in {
+            CommandType.STOP_PROCESS,
+            CommandType.SUSPEND_PROCESS,
+            CommandType.RESUME_PROCESS,
+        }:
+            if process is None:
+                raise AppError(
+                    "COMMAND_UNSUPPORTED",
+                    "Process commands require processPid and/or processName.",
+                    status_code=400,
+                )
+            return
+
         raise AppError(
             "COMMAND_UNSUPPORTED",
             f'Command type "{payload.type.value}" is not supported.',
@@ -125,6 +164,7 @@ class CommandService:
         payload: CommandCreateIn,
         *,
         ota: OtaPackage | None,
+        process: ProcessTarget | None,
         memory_mode: bool,
     ) -> str:
         if payload.note:
@@ -141,6 +181,21 @@ class CommandService:
                 "Queued RDP reset — delivering to agent webhook "
                 "(requires agent allow-list entry 'rdp_reset')…"
             )
+        if payload.type == CommandType.SHUTDOWN:
+            return "Queued shutdown — delivering to agent webhook…"
+        if process is not None and payload.type in {
+            CommandType.STOP_PROCESS,
+            CommandType.SUSPEND_PROCESS,
+            CommandType.RESUME_PROCESS,
+        }:
+            target = (
+                f"pid {process.pid}"
+                if process.pid is not None
+                else f"name {process.name}"
+            )
+            if payload.type == CommandType.STOP_PROCESS and process.force:
+                return f"Queued force stop ({target}) — delivering to agent webhook…"
+            return f"Queued {payload.type.value} ({target}) — delivering to agent webhook…"
         return "Queued — delivering to agent webhook…"
 
     def queue(
@@ -151,7 +206,8 @@ class CommandService:
     ) -> CommandOut:
         device = self._require_device(device_id)
         ota = self._resolve_ota(payload)
-        self._assert_deliverable(payload, device, ota=ota)
+        process = self._resolve_process(payload)
+        self._assert_deliverable(payload, device, ota=ota, process=process)
 
         # Memory/demo mode has no OS-agent registry — queue only (in-memory).
         if not self._use_mongo():
@@ -162,7 +218,9 @@ class CommandService:
                 status=CommandStatus.QUEUED,
                 requestedBy=requested_by.id,
                 createdAt=datetime.now(timezone.utc),
-                note=self._default_note(payload, ota=ota, memory_mode=True),
+                note=self._default_note(
+                    payload, ota=ota, process=process, memory_mode=True
+                ),
             )
             saved = self._uow.commands.create(command)
             self._publish(device_id, saved)
@@ -175,7 +233,9 @@ class CommandService:
             status=CommandStatus.QUEUED,
             requestedBy=requested_by.id,
             createdAt=datetime.now(timezone.utc),
-            note=self._default_note(payload, ota=ota, memory_mode=False),
+            note=self._default_note(
+                payload, ota=ota, process=process, memory_mode=False
+            ),
         )
         saved = self._persist(command)
         self._publish(device_id, saved)
@@ -185,6 +245,7 @@ class CommandService:
             command_type=payload.type,
             settings=self._settings,
             ota=ota,
+            process=process,
             command_id=saved.id,
         )
 

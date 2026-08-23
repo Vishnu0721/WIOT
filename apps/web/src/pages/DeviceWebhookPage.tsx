@@ -64,7 +64,7 @@ export function DeviceWebhookPage() {
         }
         description={
           deviceLabel
-            ? `Send Restart, OTA, or Reset RDP to this device’s agent · ID ${deviceLabel.shortId}`
+            ? `Send Restart, Shutdown, OTA, or Reset RDP · ID ${deviceLabel.shortId}`
             : 'Send commands to the registered OS agent webhook.'
         }
         actions={

@@ -17,7 +17,7 @@
 - Realtime validates notify payloads (single or `events[]`)
 - Socket.IO ping/timeouts + graceful shutdown
 - Start scripts refuse busy ports instead of silent bind failures
-- Command delivery: Restart / OTA / RDP POST to registered `devices.webhook_url`
+- Command delivery: Restart / Shutdown / OTA / RDP / process stop·suspend·resume POST to registered `devices.webhook_url`
 - Fleet diagnostics notes include webhook registry readiness (`devices` collection)
 - Realtime notify uses a 20s circuit breaker so a down socket service does not stall commands
 - Fleet disk cache survives OneDrive file locks (in-place overwrite + rate-limited warnings)
@@ -43,6 +43,7 @@
 - No user invite / password-change UI yet (demo accounts only; durable in Mongo when configured)
 - Assistant is **data-backed** fleet Q&A — not a generative LLM (out of scope until a provider is chosen)
 - OTA succeeds only when the agent allow-lists the package host; RDP succeeds only when the agent allow-lists `rdp_reset`
+- Portal does not expose agent `execute_shell` / `start_process` / `set_process_priority` / `free_cpu`
 
 ## Phase map (portal track)
 
@@ -78,7 +79,8 @@
 - Consecutive-eval counters persist in Mongo `cep_streaks` (survives API restart; memory fallback on write errors)
 - Supported metrics remain CPU %, memory %, offline seconds only
 
-## Commands OTA / RDP (Phase 5)
+## Commands OTA / RDP / process (Phase 5)
 - OTA: portal collects version / HTTPS URL / sha256 → agent `ota_update` (agent `ALLOWED_OTA_HOSTS` still required)
 - Optional portal pre-check: `WIOT_OTA_ALLOWED_HOSTS`
 - RDP: portal sends `rdp_reset` on Windows devices; agent must allow-list/implement that command or delivery fails clearly
+- Shutdown + process stop/suspend/resume map 1:1 to agent webhook commands; shell/start/priority/free_cpu stay out of the portal

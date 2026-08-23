@@ -12,3 +12,4 @@ config.json
 # OS-agent tree lives on osagent branch only — ignore if it reappears locally
 /agent/
 /backend/
+.env

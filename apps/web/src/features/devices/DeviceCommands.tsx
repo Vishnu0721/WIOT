@@ -28,17 +28,23 @@ const COMMANDS = [
     cardClass: 'command-card--restart',
   },
   {
+    type: CommandType.Shutdown,
+    title: 'Shut down',
+    description: 'Schedule a full shutdown through the OS agent webhook.',
+    cardClass: 'command-card--shutdown',
+  },
+  {
     type: CommandType.Ota,
     title: 'OTA update',
     description:
-      'Install a package the agent allow-lists. Enter version, HTTPS URL, and SHA-256.',
+      'Stage a package the agent allow-lists. Enter version, HTTPS URL, and SHA-256.',
     cardClass: 'command-card--ota',
   },
   {
     type: CommandType.RdpReset,
     title: 'Reset RDP',
     description:
-      'Restart Remote Desktop on Windows. The agent must allow rdp_reset.',
+      'Restart Remote Desktop on Windows when the agent allow-lists rdp_reset.',
     windowsOnly: true,
     cardClass: 'command-card--rdp',
   },
@@ -48,10 +54,18 @@ function commandTypeLabel(type: DeviceCommand['type']): string {
   switch (type) {
     case CommandType.Restart:
       return 'Restart'
+    case CommandType.Shutdown:
+      return 'Shutdown'
     case CommandType.Ota:
       return 'OTA'
     case CommandType.RdpReset:
       return 'RDP reset'
+    case CommandType.StopProcess:
+      return 'Stop process'
+    case CommandType.SuspendProcess:
+      return 'Suspend process'
+    case CommandType.ResumeProcess:
+      return 'Resume process'
     default:
       return type
   }
@@ -131,7 +145,19 @@ export function DeviceCommands({ device }: DeviceCommandsProps) {
   }
 
   async function sendRestart() {
+    const ok = window.confirm(
+      `Restart “${device.name}”? The agent will schedule a reboot.`,
+    )
+    if (!ok) return
     await send({ type: CommandType.Restart }, 'Restart device')
+  }
+
+  async function sendShutdown() {
+    const ok = window.confirm(
+      `Shut down “${device.name}”? The agent will schedule a system shutdown.`,
+    )
+    if (!ok) return
+    await send({ type: CommandType.Shutdown }, 'Shut down')
   }
 
   async function sendOta() {
@@ -250,6 +276,8 @@ export function DeviceCommands({ device }: DeviceCommandsProps) {
                   disabled={windowsBlocked || busy}
                   onClick={() => {
                     if (command.type === CommandType.Restart) void sendRestart()
+                    else if (command.type === CommandType.Shutdown)
+                      void sendShutdown()
                     else if (command.type === CommandType.Ota) void sendOta()
                     else void sendRdp()
                   }}
@@ -336,8 +364,9 @@ export function DeviceCommands({ device }: DeviceCommandsProps) {
         <p>
           The agent must be registered with a reachable <code>webhook_url</code>.
           History is stored in <code>portal_commands</code> when Mongo is
-          configured. OTA also needs an allow-listed host; RDP needs the agent
-          to allow <code>rdp_reset</code>. Device list:{' '}
+          configured. Process stop / suspend / resume live on the device
+          detail Running apps table. OTA needs an allow-listed host; RDP needs
+          the agent to allow <code>rdp_reset</code>. Device list:{' '}
           <Link to="/devices">Devices</Link>.
         </p>
       </details>

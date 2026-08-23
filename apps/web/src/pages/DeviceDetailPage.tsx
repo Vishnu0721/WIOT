@@ -10,6 +10,7 @@ import { StatusBadge } from '@/shared/ui/Badges'
 import { formatPlatform, formatRelativeTime } from '@/shared/lib/format'
 import { getDeviceLabel } from '@/shared/lib/deviceDisplay'
 import { LazyMetricHistoryChart } from '@/features/devices/LazyMetricHistoryChart'
+import { DeviceRunningApps } from '@/features/devices/DeviceRunningApps'
 import { ErrorBoundary } from '@/shared/ui/ErrorBoundary'
 
 export function DeviceDetailPage() {
@@ -173,8 +174,8 @@ export function DeviceDetailPage() {
                 <div>
                   <h2 className="panel__title">Running apps</h2>
                   <p className="panel__subtitle">
-                    Process snapshot from the agent. Stop/Kill is not available
-                    yet — the OS agent has no process-kill command.
+                    Process snapshot from the agent. Admins can stop, force-stop,
+                    suspend, or resume via the webhook.
                   </p>
                 </div>
               </div>
@@ -189,28 +190,7 @@ export function DeviceDetailPage() {
                 loadingLabel="Loading apps…"
               >
                 {(apps) => (
-                  <div className="list-wrap">
-                    <table className="table">
-                      <thead>
-                        <tr>
-                          <th>Name</th>
-                          <th>PID</th>
-                          <th>CPU</th>
-                          <th>Memory</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {apps.map((app) => (
-                          <tr key={`${app.pid}-${app.name}`}>
-                            <td>{app.name}</td>
-                            <td>{app.pid}</td>
-                            <td>{app.cpuPercent}%</td>
-                            <td>{app.memoryMb} MB</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                  <DeviceRunningApps device={device} apps={apps} />
                 )}
               </AsyncBoundary>
             </section>
