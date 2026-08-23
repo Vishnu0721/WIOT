@@ -1,4 +1,4 @@
-"""Continuous watcher over wiot.device_commands.
+"""Continuous watcher over wiot.portal_commands.
 
 The Unified Web Platform inserts a document and expects the command to reach
 the device. Nothing calls this backend to say so, so the backend watches the
@@ -101,7 +101,7 @@ class CommandWatcher:
         self._stop.clear()
         self._task = asyncio.create_task(self._run(), name="wiot-command-watcher")
         logger.info("Command watcher started on %s.%s",
-                    database.DATABASE_NAME, database.DEVICE_COMMANDS_COLLECTION)
+                    database.DATABASE_NAME, database.PORTAL_COMMANDS_COLLECTION)
 
     async def stop(self) -> None:
         """Cancel the watcher and wait for it. Called from the app lifespan,
@@ -261,7 +261,7 @@ class CommandWatcher:
             # CursorInUse. try_next returns None when there is nothing yet,
             # so the loop can check for a stop request without cancelling
             # anything the driver is in the middle of.
-            async with database.device_commands().watch(
+            async with database.portal_commands().watch(
                 pipeline, full_document="updateLookup", max_await_time_ms=1000
             ) as stream:
                 self.mode = "change_stream"
@@ -308,7 +308,7 @@ class CommandWatcher:
 
     async def _dispatch_pending(self) -> None:
         """Dispatch every pending command whose device is connected."""
-        cursor = database.device_commands().find(
+        cursor = database.portal_commands().find(
             {"status": STATUS_PENDING}
         ).sort("createdAt", 1).limit(MAX_BATCH)
 
@@ -372,7 +372,7 @@ class CommandWatcher:
         """
         query = {"_id": document["_id"], "status": STATUS_PENDING}
         update = {"$set": {"status": STATUS_DISPATCHING, "dispatchedAt": _utcnow()}}
-        return await database.device_commands().find_one_and_update(
+        return await database.portal_commands().find_one_and_update(
             query, update, return_document=True
         )
 
@@ -401,7 +401,7 @@ class CommandWatcher:
             change["$unset"] = unset
 
         try:
-            await database.device_commands().update_one({"_id": document["_id"]}, change)
+            await database.portal_commands().update_one({"_id": document["_id"]}, change)
         except PyMongoError as e:
             logger.warning("Could not record the outcome of command %s: %s",
                            document.get("id") or document.get("_id"), e)
@@ -416,7 +416,7 @@ class CommandWatcher:
         cutoff = _utcnow().timestamp() - CLAIM_TIMEOUT
         cutoff_dt = datetime.fromtimestamp(cutoff, tz=timezone.utc)
         try:
-            result = await database.device_commands().update_many(
+            result = await database.portal_commands().update_many(
                 {"status": STATUS_DISPATCHING, "dispatchedAt": {"$lt": cutoff_dt}},
                 {"$set": {"status": STATUS_PENDING}, "$unset": {"dispatchedAt": ""}},
             )

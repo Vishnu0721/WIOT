@@ -17,10 +17,10 @@ DATABASE_NAME = os.getenv("DATABASE_NAME", "wiot")
 TELEMETRY_COLLECTION = os.getenv("TELEMETRY_COLLECTION", "telemetry")
 DEVICES_COLLECTION = os.getenv("DEVICES_COLLECTION", "devices")
 COMMANDS_COLLECTION = os.getenv("COMMANDS_COLLECTION", "commands")
-# The queue the Unified Web Platform writes into. Distinct from
-# COMMANDS_COLLECTION, which is this backend's own audit log of what it
-# dispatched: one is the inbox, the other is the record.
-DEVICE_COMMANDS_COLLECTION = os.getenv("DEVICE_COMMANDS_COLLECTION", "device_commands")
+# The queue the Unified Web Platform writes into: wiot.portal_commands.
+# Distinct from COMMANDS_COLLECTION, which is this backend's own audit log of
+# what it dispatched: one is the inbox, the other is the record.
+PORTAL_COMMANDS_COLLECTION = os.getenv("PORTAL_COMMANDS_COLLECTION", "portal_commands")
 
 _client: AsyncIOMotorClient | None = None
 
@@ -74,9 +74,9 @@ def commands():
     return get_db()[COMMANDS_COLLECTION]
 
 
-def device_commands():
-    """wiot.device_commands — the pending-command queue the watcher reads."""
-    return get_db()[DEVICE_COMMANDS_COLLECTION]
+def portal_commands():
+    """wiot.portal_commands — the pending-command queue the watcher reads."""
+    return get_db()[PORTAL_COMMANDS_COLLECTION]
 
 
 
@@ -106,8 +106,8 @@ async def ensure_indexes() -> None:
     # first. Without the index it degrades into a collection scan on every
     # poll, which at a one-second interval is the difference between a cheap
     # background task and a permanent load on the cluster.
-    await device_commands().create_index([("status", 1), ("createdAt", 1)])
-    await device_commands().create_index([("deviceId", 1), ("status", 1)])
+    await portal_commands().create_index([("status", 1), ("createdAt", 1)])
+    await portal_commands().create_index([("deviceId", 1), ("status", 1)])
     # `id` is the platform's own identifier, distinct from Mongo's _id.
     # Unique+sparse so a re-submitted command cannot silently become two.
-    await device_commands().create_index("id", unique=True, sparse=True)
+    await portal_commands().create_index("id", unique=True, sparse=True)

@@ -131,27 +131,34 @@ class AgentRuntime:
 
         with self._lock:
             token = config.get_device_token()
-            problem = config.validate_device_token(token)
-            if problem:
-                # Surfaced as a configuration error, never with the token value.
-                logger.log("ERROR", "Configuration error", problem)
-                self.last_error = problem
-                self._emit("config_error", {"message": problem})
+            cfg = dict(self.cfg)
 
-            self.collector.configure(
-                interval=self.cfg["collection_interval"],
-                enabled_metrics=self.cfg["enabled_metrics"],
-                server_url=self.cfg["server_url"],
-                device_token=token,
-                webhook_url=self.cfg["webhook_url"],
-            )
-            self.collector.start(
-                self.cfg["collection_interval"],
-                self.cfg["enabled_metrics"],
-                self.cfg["webhook_url"],
-            )
-            self.start_webhook(self.cfg["webhook_url"])
-            self.channel.start(self.cfg["server_url"])
+        problem = config.validate_device_token(token)
+        if problem:
+            # Surfaced as a configuration error, never with the token value.
+            logger.log("ERROR", "Configuration error", problem)
+            self.last_error = problem
+            self._emit("config_error", {"message": problem})
+
+        self.collector.configure(
+            interval=cfg["collection_interval"],
+            enabled_metrics=cfg["enabled_metrics"],
+            server_url=cfg["server_url"],
+            device_token=token,
+            webhook_url=cfg["webhook_url"],
+        )
+        # Starting a worker can mean stopping a previous one first, which
+        # joins its thread — so, like stop(), this stays outside the lock that
+        # thread needs to reach _emit(). See the note in stop().
+        self.collector.start(
+            cfg["collection_interval"],
+            cfg["enabled_metrics"],
+            cfg["webhook_url"],
+        )
+        self.start_webhook(cfg["webhook_url"])
+        self.channel.start(cfg["server_url"])
+
+        with self._lock:
             self.started_at = datetime.now()
 
         # Record the intent BEFORE announcing success. If the machine loses
@@ -212,9 +219,19 @@ class AgentRuntime:
         and the retry/spool worker that lives inside the collector loop."""
         with self._lock:
             already_idle = not self.is_running and not self.webhook.is_running
-            self.collector.stop()
-            self.stop_webhook()
-            self.channel.stop()
+
+        # Teardown deliberately runs OUTSIDE the lock. Stopping a worker means
+        # joining its thread, and that thread may be inside _emit() waiting to
+        # take this very lock to read the observer list. Holding it across the
+        # join is a lock-ordering deadlock: the worker cannot finish until the
+        # lock is released, and the lock is not released until the worker
+        # finishes. It resolves only when the join times out, which is why
+        # Stop used to sit there for the best part of ten seconds.
+        self.collector.stop()
+        self.stop_webhook()
+        self.channel.stop()
+
+        with self._lock:
             self.started_at = None
             self.registered = False
             self.channel_connected = False
@@ -260,10 +277,6 @@ class AgentRuntime:
             previous_server = self.cfg.get("server_url")
             self.cfg = cfg
             config.save_config(cfg)
-            # The channel dials one fixed URL for the life of a connection,
-            # so pointing the agent at a different backend has to redial.
-            if cfg["server_url"] != previous_server and self.channel.is_running:
-                self.channel.start(cfg["server_url"])
             self.collector.configure(
                 interval=cfg["collection_interval"],
                 enabled_metrics=cfg["enabled_metrics"],
@@ -271,6 +284,14 @@ class AgentRuntime:
                 device_token=config.get_device_token(),
                 webhook_url=cfg["webhook_url"],
             )
+
+        # The channel dials one fixed URL for the life of a connection, so
+        # pointing the agent at a different backend has to redial — which
+        # joins the old channel thread, so it must happen outside the lock
+        # (see stop()). Redialling on every settings save would drop a
+        # healthy connection for nothing, hence the server_url comparison.
+        if cfg["server_url"] != previous_server and self.channel.is_running:
+            self.channel.start(cfg["server_url"])
 
     def uptime_seconds(self) -> int:
         if self.started_at is None:

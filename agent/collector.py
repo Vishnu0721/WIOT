@@ -177,8 +177,29 @@ class TelemetryCollector:
             self.on_registered(result.ok, result.message)
 
     async def _tick(self, enabled: dict, stop_event: asyncio.Event) -> None:
+        # Collection is the slow part of a cycle — a full process-table scan,
+        # and a network ping that waits out its own timeout. Awaiting it
+        # outright would make Stop wait for the whole tick, which is most of
+        # the delay a user feels after clicking it. Race it against the stop
+        # request instead and abandon the sample if the agent is stopping:
+        # one skipped reading is a fair price for a responsive Stop.
+        collect = asyncio.ensure_future(metrics.collect_metrics(enabled))
+        stopping = asyncio.ensure_future(stop_event.wait())
         try:
-            payload = await metrics.collect_metrics(enabled)
+            await asyncio.wait({collect, stopping}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            stopping.cancel()
+
+        if not collect.done():
+            # The worker thread behind the scan cannot be cancelled, but it
+            # finishes on its own shortly and its result is simply dropped.
+            collect.cancel()
+            return
+
+        try:
+            payload = collect.result()
+        except asyncio.CancelledError:
+            return
         except Exception as e:
             # A collector bug must not kill the loop; report and retry later.
             logger.log("ERROR", "Metric collection failed", str(e))

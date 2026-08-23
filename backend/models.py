@@ -119,7 +119,7 @@ class CommandIn(BaseModel):
 
 
 class QueuedCommandIn(BaseModel):
-    """A command queued into wiot.device_commands.
+    """A command queued into wiot.portal_commands.
 
     The field names are the platform's, not ours — deviceId, requestedBy,
     createdAt and note are camelCase because that is what the collection

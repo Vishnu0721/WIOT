@@ -31,7 +31,7 @@ someone wants manual control.
    PC 2 ──┤                 │                                     ▼
    PC 3 ──┼──►  FastAPI  ──►│  MongoDB Atlas    wiot.telemetry
    PC N ──┘     (owns all   │                   wiot.devices
-                 DB creds)  │                   wiot.device_commands
+                 DB creds)  │                   wiot.portal_commands
                             └─────────────────────────────────────┘
                               commands  (backend ─► agent, WebSocket)
 ```
@@ -50,7 +50,7 @@ address the backend could dial.
 Unified Web Platform
    │  insert { id, deviceId, type, status: "pending", requestedBy, createdAt, note }
    ▼
-wiot.device_commands
+wiot.portal_commands
    │  change stream (or 1s polling fallback)
    ▼
 FastAPI command watcher
@@ -64,7 +64,7 @@ ws_manager  ──► the device's open WebSocket ──► Agent
                                                   │
                                         execute_normalized()
                                                   │
-   wiot.device_commands  ◄── status: completed | failed, result ◄──┘
+   wiot.portal_commands  ◄── status: completed | failed, result ◄──┘
 ```
 
 If the device is offline the command simply stays `pending`; it is delivered
@@ -148,7 +148,7 @@ WIOT_os_agent/
 ├── backend/
 │   ├── main.py               FastAPI app + /api/health + lifespan
 │   ├── database.py           the ONLY MongoDB connection
-│   ├── command_watcher.py    continuous watch over wiot.device_commands
+│   ├── command_watcher.py    continuous watch over wiot.portal_commands
 │   ├── ws_manager.py         live agent connections + result routing
 │   ├── models.py             pydantic request/response models
 │   ├── auth.py               per-device token auth + admin auth
@@ -293,7 +293,7 @@ to `%LOCALAPPDATA%\wIoT\` when it is not.
 | `MONGODB_URI` | Atlas connection string |
 | `DATABASE_NAME` | database name |
 | `ADMIN_TOKEN` | lists devices, revokes/disables them, sends commands, reads telemetry |
-| `DEVICE_COMMANDS_COLLECTION` | command queue, default `device_commands` |
+| `PORTAL_COMMANDS_COLLECTION` | command queue, default `portal_commands` |
 | `COMMAND_POLL_INTERVAL` | polling fallback interval in seconds, default `1.0` |
 | `COMMAND_SWEEP_INTERVAL` | backstop sweep in seconds, default `15.0` |
 | `COMMAND_CLAIM_TIMEOUT` | seconds before a stalled claim returns to `pending`, default `180` |
@@ -313,7 +313,7 @@ to `%LOCALAPPDATA%\wIoT\` when it is not.
 | POST | `/api/telemetry` | device | ingest one sample |
 | GET | `/api/telemetry/{id}` | admin | recent telemetry |
 | POST | `/api/commands/{id}` | admin | send a command now, wait for the result |
-| POST | `/api/commands` | admin | queue a command into `wiot.device_commands` |
+| POST | `/api/commands` | admin | queue a command into `wiot.portal_commands` |
 | GET | `/api/commands/{id}/queue` | admin | that device's command queue |
 | WS | `/api/agent/ws` | device | the agent's persistent command channel |
 | GET | `/api/agent/connections` | admin | which devices are reachable now |
@@ -397,6 +397,13 @@ Reopen (tray or relaunch) ─▶ same agent, live state
 Stop Agent ─▶ every background worker, the webhook and the channel stop
 Exit (tray) ─▶ confirms first if the agent is running
 ```
+
+Start and Stop both run on a worker thread, not the Qt thread. Stopping means
+joining the collector, webhook and channel threads, and doing that on the GUI
+thread stops the window painting — which Windows renders as a greyed-out
+"(Not Responding)" pane, so the agent looks like it has crashed when it is
+merely busy. Both buttons are disabled and the status reads *Stopping…* until
+the teardown completes.
 
 `runtime.AgentRuntime` owns the collector, the webhook and the command
 channel; the window is only a view over it. `single_instance.py` claims a
@@ -571,10 +578,21 @@ meant for; an agent refuses (409) anything addressed to another device.
 
 The webhook needs the backend to be able to reach the device. For a fleet
 that is generally false, so the durable path is the queue: insert a document
-into `wiot.device_commands` and the backend delivers it.
+into `wiot.portal_commands` and the backend delivers it.
+
+This is not hypothetical. `portal_commands` already contained commands that
+failed with:
+
+> Could not reach agent webhook at `http://localhost:5000/command` … The
+> registered URL is localhost — that only works when the portal API runs on
+> the same machine as the agent.
+
+That is precisely what the persistent channel fixes: the agent's registered
+webhook URL is meaningless outside its own machine, so delivery now goes down
+the connection the agent itself opened.
 
 ```javascript
-db.device_commands.insertOne({
+db.portal_commands.insertOne({
   id:          "CMD-7f3a…",
   deviceId:    "WIOT-8f4c2a91-…",
   type:        "rdp_reset",
@@ -789,6 +807,8 @@ is mutual TLS or signed device attestation, not a shared code.
 | `command_watcher.mode` is `polling` on Atlas | the change stream failed — check `last_error`; delivery still works |
 | Agent did not restart after a reboot | `should_auto_resume` is `0` (the agent was stopped deliberately), or "Start with Windows" is off |
 | "Start at login" logged as needing admin | expected on a per-user install; the Run key is used instead |
+| Stop takes a second or two | normal: an in-flight process scan cannot be interrupted. The window stays responsive and the status reads *Stopping…* |
+| Commands failed with "Could not reach agent webhook at localhost" | old behaviour — the registered URL only works on the agent's own machine. Queue into `portal_commands` and delivery uses the persistent channel |
 
 ## Testing
 
@@ -809,6 +829,10 @@ Executed on Windows 11 against a live Atlas backend:
 - auto-resume, shutdown safety, GUI-close survival, `agent_state` contents —
   28 checks
 - queued command executed end-to-end on the packaged EXE — 11 checks
+- Stop responsiveness and the runtime-lock deadlock — 12 checks, plus a
+  `IsHungAppWindow` measurement on the real packaged window: 2550 ms hung
+  before the fix, 0 ms after
+- collector restart across event loops — 5 checks
 
 ## Known Limitations
 

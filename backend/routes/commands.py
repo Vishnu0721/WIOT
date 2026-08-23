@@ -4,7 +4,7 @@ Two ways in, one way out.
 
 * `POST /api/commands/{device_id}` sends a command now and waits for the
   agent's answer. Useful when the caller wants a synchronous result.
-* `POST /api/commands` queues a document into wiot.device_commands. The
+* `POST /api/commands` queues a document into wiot.portal_commands. The
   watcher picks it up and delivers it whenever the device is reachable —
   which is what the Unified Web Platform uses, and what lets a command
   survive a device being offline at the moment it was issued.
@@ -48,7 +48,7 @@ async def queue_command(
     document["createdAt"] = telemetry_service.utcnow()
 
     try:
-        await database.device_commands().insert_one(dict(document))
+        await database.portal_commands().insert_one(dict(document))
     except Exception as e:  # noqa: BLE001
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -73,7 +73,7 @@ async def queue_command(
 async def list_queued(device_id: str, _admin: str = Depends(require_admin)):
     """The command queue for one device, newest first."""
     try:
-        cursor = database.device_commands().find(
+        cursor = database.portal_commands().find(
             {"deviceId": device_id}, {"_id": 0}
         ).sort("createdAt", -1).limit(50)
         items = [_serialise(doc) async for doc in cursor]

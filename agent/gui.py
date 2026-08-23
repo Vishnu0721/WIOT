@@ -13,6 +13,7 @@ lives here, and nothing that could block runs on the GUI thread.
 """
 
 import html
+import threading
 from datetime import datetime
 
 from PySide6.QtCore import Property, QEasingCurve, QObject, QPropertyAnimation, Qt, QTimer, Signal
@@ -290,12 +291,16 @@ class SignalBridge(QObject):
     log_line = Signal(object, str, str, str)
     status_changed = Signal(str)
     state_changed = Signal(bool)
+    # Emitted when a start/stop that was moved off the GUI thread completes.
+    transition_done = Signal(str, bool)
 
 
 class MainWindow(QMainWindow):
     # Runtime lifecycle -> (label, colour).
     STATUS_DISPLAY = {
         "stopped": ("Stopped", MUTED),
+        "starting": ("Starting…", AMBER),
+        "stopping": ("Stopping…", AMBER),
         "registering": ("Registering…", AMBER),
         "syncing": ("Syncing…", BLUE),
         "connected": ("Connected", GREEN),
@@ -312,11 +317,14 @@ class MainWindow(QMainWindow):
         self.runtime = runtime
         self.tray_available = True
         self._exiting = False
+        # "" | "start" | "stop" — a transition in flight on a worker thread.
+        self._transition = ""
 
         self.bridge = SignalBridge()
         self.bridge.log_line.connect(self._append_log)
         self.bridge.status_changed.connect(self._apply_status)
         self.bridge.state_changed.connect(self._set_running)
+        self.bridge.transition_done.connect(self._on_transition_done)
 
         self.logger = get_logger()
         self.logger.subscribe(self._on_log_event)
@@ -591,18 +599,58 @@ class MainWindow(QMainWindow):
         self.logger.log("INFO", "Starting automatically")
         self._on_start()
 
-    def _on_start(self) -> None:
-        if self.runtime.is_running:
-            return
-        # Enrollment may need a network round trip; disable immediately so a
-        # second click cannot queue another start.
+    def _run_off_thread(self, kind: str, work) -> None:
+        """Run one blocking runtime transition without freezing the window.
+
+        Both start and stop join background threads — the collector can be
+        mid-scan, the webhook has a uvicorn server to wind down, the command
+        channel a socket to close, and enrollment a network round trip. Doing
+        that on the GUI thread stops the window painting, which Windows shows
+        as a greyed-out "Not Responding" pane: the application looks like it
+        has hung when it is simply working.
+
+        The button state is the user's feedback instead. Both buttons are
+        disabled for the duration, so the transition also cannot be started
+        twice or reversed halfway through.
+        """
+        self._transition = kind
         self.btn_start.setEnabled(False)
-        started = self.runtime.start()
-        self._set_running(started or self.runtime.is_running)
+        self.btn_stop.setEnabled(False)
+        self.act_start.setEnabled(False)
+        self.act_stop.setEnabled(False)
+        self._apply_status("starting" if kind == "start" else "stopping")
+
+        def _worker():
+            try:
+                ok = bool(work())
+            except Exception as e:  # noqa: BLE001 - must not kill the thread silently
+                self.logger.log("ERROR", f"Agent {kind} failed", f"{type(e).__name__}: {e}")
+                ok = False
+            # Queued across threads by Qt; the slot runs on the GUI thread.
+            self.bridge.transition_done.emit(kind, ok)
+
+        threading.Thread(target=_worker, name=f"wiot-gui-{kind}", daemon=True).start()
+
+    def _on_start(self) -> None:
+        if self.runtime.is_running or self._transition:
+            return
+        self._run_off_thread("start", self.runtime.start)
 
     def _on_stop(self) -> None:
-        self.runtime.stop()
-        self._set_running(False)
+        if self._transition:
+            return
+        self._run_off_thread("stop", self.runtime.stop)
+
+    def _on_transition_done(self, kind: str, ok: bool) -> None:
+        """Back on the GUI thread once the transition has finished."""
+        self._transition = ""
+        if kind == "start":
+            self._set_running(ok or self.runtime.is_running)
+        else:
+            self._set_running(False)
+            # stop() reports False when it was already idle, which is not a
+            # failure; the runtime's own status event has the real state.
+            self._apply_status(self.runtime.status)
 
     def _set_running(self, running: bool) -> None:
         self.btn_start.setEnabled(not running)
