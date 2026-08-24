@@ -125,7 +125,35 @@ or `GET /api/v1/diagnostics/fleet` (admin JWT). Check `osagentStyleDocCount` —
 
 ## Commands
 
-Portal/admin:
+### Delivery model (pull — recommended)
+
+```text
+Portal POST /api/v1/devices/{id}/commands  →  portal_commands (status=queued)
+Agent  GET  /api/v1/agent/commands/pending?deviceId=…  (X-API-Key)
+Agent  POST /api/v1/agent/commands/{commandId}/claim?deviceId=…  → status=sent
+Agent  executes, then
+Agent  POST /api/v1/agent/commands/{commandId}/ack?deviceId=…  → acked|failed
+Portal GET  /api/v1/devices/{id}/commands  (poll UI every few seconds)
+```
+
+Status mapping for the portal UI:
+
+| Stored status | UI label |
+|---------------|----------|
+| `queued` | Pending |
+| `sent` | Dispatched |
+| `acked` | Completed |
+| `failed` | Failed |
+
+Set `WIOT_COMMAND_DELIVERY_MODE=queue` (default). The portal does **not** contact the agent PC. Optional best-effort webhook push may upgrade `queued` → `sent` if `webhook_url` is reachable; unreachable webhook no longer fails the admin POST.
+
+ACK body:
+
+```json
+{ "success": true, "message": "Restart executed successfully" }
+```
+
+### Portal admin routes (unchanged paths)
 
 `POST /api/v1/devices/{deviceId}/commands`
 

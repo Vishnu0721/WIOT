@@ -197,6 +197,15 @@ class CepRulePatchIn(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
 
+class CommandAckIn(BaseModel):
+    """Agent ACK after executing a polled command."""
+
+    success: bool = True
+    message: str | None = Field(default=None, max_length=2000)
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
 class CommandOut(ApiModel):
     id: str
     device_id: str = Field(alias="deviceId")
@@ -205,6 +214,8 @@ class CommandOut(ApiModel):
     requested_by: str = Field(alias="requestedBy")
     created_at: datetime = Field(alias="createdAt")
     note: str | None = None
+    ack_success: bool | None = Field(default=None, alias="ackSuccess")
+    ack_message: str | None = Field(default=None, alias="ackMessage")
 
 
 class CommandDeleteOut(ApiModel):

@@ -23,12 +23,15 @@ interface UseAsyncResourceResult<T> {
   isLoading: boolean
   isRefreshing: boolean
   error: string | null
+  /** Set when a background refresh fails but last good data is kept. */
+  softError: string | null
   reload: () => void
 }
 
 /**
  * Reliable async loader for service responses.
  * Handles loading / success / error and supports manual reload.
+ * After the first success, refresh failures keep the last good data.
  */
 export function useAsyncResource<T>(
   loader: () => Promise<ServiceResponse<T>>,
@@ -38,9 +41,12 @@ export function useAsyncResource<T>(
   const [state, setState] = useState<LoadState<T>>({ status: 'loading' })
   const [tick, setTick] = useState(0)
   const [isRefreshing, setIsRefreshing] = useState(false)
+  const [softError, setSoftError] = useState<string | null>(null)
   const loaderRef = useRef(loader)
   loaderRef.current = loader
   const hasLoadedOnceRef = useRef(false)
+  const lastSuccessRef = useRef<T | null>(null)
+  const lastMetaRef = useRef<DataMeta | undefined>(undefined)
   const requestIdRef = useRef(0)
 
   const depsKey = deps.map(String).join('|')
@@ -49,6 +55,15 @@ export function useAsyncResource<T>(
   const reload = useCallback(() => {
     setTick((value) => value + 1)
   }, [])
+
+  // New dependency set → forget previous snapshot (e.g. switched device).
+  useEffect(() => {
+    hasLoadedOnceRef.current = false
+    lastSuccessRef.current = null
+    lastMetaRef.current = undefined
+    setSoftError(null)
+    setState({ status: 'loading' })
+  }, [depsKey])
 
   useEffect(() => {
     const requestId = ++requestIdRef.current
@@ -65,15 +80,39 @@ export function useAsyncResource<T>(
         const result = await loaderRef.current()
         if (requestId !== requestIdRef.current) return
         if (!result.ok) {
+          if (hasLoadedOnceRef.current && lastSuccessRef.current !== null) {
+            // Keep showing last good snapshot (Render blip / brief outage).
+            setSoftError(result.error.message)
+            setState({
+              status: 'success',
+              data: lastSuccessRef.current,
+              meta: lastMetaRef.current,
+            })
+            return
+          }
+          setSoftError(null)
           setState({ status: 'error', message: result.error.message })
           return
         }
         hasLoadedOnceRef.current = true
+        lastSuccessRef.current = result.data
+        lastMetaRef.current = result.meta
+        setSoftError(null)
         setState({ status: 'success', data: result.data, meta: result.meta })
       } catch (error) {
         if (requestId !== requestIdRef.current) return
         const message =
           error instanceof Error ? error.message : 'Unexpected error occurred.'
+        if (hasLoadedOnceRef.current && lastSuccessRef.current !== null) {
+          setSoftError(message)
+          setState({
+            status: 'success',
+            data: lastSuccessRef.current,
+            meta: lastMetaRef.current,
+          })
+          return
+        }
+        setSoftError(null)
         setState({ status: 'error', message })
       } finally {
         if (requestId === requestIdRef.current) {
@@ -110,6 +149,7 @@ export function useAsyncResource<T>(
     isLoading: state.status === 'loading' || state.status === 'idle',
     isRefreshing,
     error: state.status === 'error' ? state.message : null,
+    softError,
     reload,
   }
 }

@@ -17,12 +17,17 @@
 - Realtime validates notify payloads (single or `events[]`)
 - Socket.IO ping/timeouts + graceful shutdown
 - Start scripts refuse busy ports instead of silent bind failures
-- Command delivery: wait up to 20s for agent webhook (connect retries in-window; no re-POST after read timeout)
+- Command delivery default: **queue** mode (pending in `portal_commands`; agent poll + ACK). Set `WIOT_COMMAND_DELIVERY_MODE=webhook` for legacy push-only.
 - Fleet diagnostics notes include webhook registry readiness (`devices` collection)
 - Realtime notify uses a 20s circuit breaker so a down socket service does not stall commands
 - Fleet disk cache survives OneDrive file locks (in-place overwrite + rate-limited warnings)
 - Device registry index ensure ignores an existing unique `device_id` index
 - Portal HTTP client: GET coalescing, request timeouts, 401 clears the session
+- Command path (Render): browser → portal API (JWT + admin role) → Render with
+  server-side `WIOT_COMMAND_BACKEND_TOKEN`; never put the admin token in `VITE_*`
+- Command backend proxy: shared httpx client, connect retries, no POST double-queue
+  on timeout, clear 401 token errors; history sorted newest-first
+- `useAsyncResource` keeps last good data on background refresh failures (poll blips)
 
 ## Stable run order
 1. `.\scripts\start-api.ps1`

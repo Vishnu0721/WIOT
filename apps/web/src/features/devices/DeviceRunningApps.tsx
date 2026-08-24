@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import {
   CommandType,
+  ProcessPriority,
   UserRole,
   type Device,
   type QueueCommandInput,
@@ -10,6 +11,7 @@ import { useAuth } from '@/app/providers/useAuth'
 import { useServices } from '@/app/providers/useServices'
 import { invalidateResources } from '@/shared/lib/resourceBus'
 import { friendlyCommandNote } from '@/shared/lib/commandNote'
+import { commandStatusLabel } from '@/shared/lib/commandStatus'
 
 interface DeviceRunningAppsProps {
   device: Device
@@ -23,8 +25,8 @@ function sortApps(apps: RunningApp[]): RunningApp[] {
 }
 
 /**
- * Process actions backed by agent webhook stop/suspend/resume.
- * Power / OTA commands stay on the Webhook page.
+ * Process actions via command backend (stop/suspend/resume/priority).
+ * Power / OTA / shell commands stay on the Commands page.
  */
 export function DeviceRunningApps({ device, apps }: DeviceRunningAppsProps) {
   const { hasRole } = useAuth()
@@ -34,6 +36,9 @@ export function DeviceRunningApps({ device, apps }: DeviceRunningAppsProps) {
   const [message, setMessage] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [search, setSearch] = useState('')
+  const [priorityByPid, setPriorityByPid] = useState<
+    Record<number, ProcessPriority>
+  >({})
 
   const sortedApps = useMemo(() => sortApps(apps), [apps])
 
@@ -59,8 +64,11 @@ export function DeviceRunningApps({ device, apps }: DeviceRunningAppsProps) {
       return
     }
     const note = result.data.note?.trim()
+    const status = commandStatusLabel(result.data.status)
     setMessage(
-      note ? `“${title}” → ${result.data.status}. ${note}` : `“${title}” → ${result.data.status}.`,
+      note
+        ? `“${title}” → ${status}. ${note}`
+        : `“${title}” → ${status}. Waiting for agent…`,
     )
     invalidateResources('commands', 'device')
   }
@@ -117,6 +125,24 @@ export function DeviceRunningApps({ device, apps }: DeviceRunningAppsProps) {
     )
   }
 
+  async function setPriority(app: RunningApp) {
+    const priority = priorityByPid[app.pid] ?? ProcessPriority.Normal
+    const ok = window.confirm(
+      `Set “${app.name}” priority to ${priority} on ${device.name}?`,
+    )
+    if (!ok) return
+    await send(
+      {
+        type: CommandType.SetProcessPriority,
+        processPid: app.pid,
+        processName: app.name,
+        processPriority: priority,
+      },
+      `Priority ${priority} · ${app.name}`,
+      `${app.pid}-priority`,
+    )
+  }
+
   const liveError = friendlyCommandNote(error)
   const liveMessage = friendlyCommandNote(message)
 
@@ -165,13 +191,18 @@ export function DeviceRunningApps({ device, apps }: DeviceRunningAppsProps) {
               <th>PID</th>
               <th>CPU</th>
               <th>Memory</th>
-              {canCommand ? <th>Actions</th> : null}
+              {canCommand ? (
+                <>
+                  <th>Actions</th>
+                  <th>Priority</th>
+                </>
+              ) : null}
             </tr>
           </thead>
           <tbody>
             {filteredApps.length === 0 ? (
               <tr>
-                <td colSpan={canCommand ? 5 : 4}>
+                <td colSpan={canCommand ? 6 : 4}>
                   {search.trim()
                     ? 'No applications match your search.'
                     : 'No running apps reported.'}
@@ -187,42 +218,83 @@ export function DeviceRunningApps({ device, apps }: DeviceRunningAppsProps) {
                     <td>{app.cpuPercent}%</td>
                     <td>{app.memoryMb} MB</td>
                     {canCommand ? (
-                      <td>
-                        <div className="table__actions">
-                          <button
-                            type="button"
-                            className="btn btn--ghost btn--sm"
-                            disabled={rowBusy}
-                            onClick={() => void stopApp(app, false)}
-                          >
-                            Stop
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn--ghost btn--sm"
-                            disabled={rowBusy}
-                            onClick={() => void stopApp(app, true)}
-                          >
-                            Force
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn--ghost btn--sm"
-                            disabled={rowBusy}
-                            onClick={() => void suspendApp(app)}
-                          >
-                            Suspend
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn--ghost btn--sm"
-                            disabled={rowBusy}
-                            onClick={() => void resumeApp(app)}
-                          >
-                            Resume
-                          </button>
-                        </div>
-                      </td>
+                      <>
+                        <td>
+                          <div className="table__actions">
+                            <button
+                              type="button"
+                              className="btn btn--ghost btn--sm"
+                              disabled={rowBusy}
+                              onClick={() => void stopApp(app, false)}
+                            >
+                              Stop
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn--ghost btn--sm"
+                              disabled={rowBusy}
+                              onClick={() => void stopApp(app, true)}
+                            >
+                              Force
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn--ghost btn--sm"
+                              disabled={rowBusy}
+                              onClick={() => void suspendApp(app)}
+                            >
+                              Suspend
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn--ghost btn--sm"
+                              disabled={rowBusy}
+                              onClick={() => void resumeApp(app)}
+                            >
+                              Resume
+                            </button>
+                          </div>
+                        </td>
+                        <td>
+                          <div className="apps-priority">
+                            <label className="apps-priority__label">
+                              <span className="sr-only">
+                                Priority for {app.name}
+                              </span>
+                              <select
+                                className="field__control field__control--sm"
+                                value={
+                                  priorityByPid[app.pid] ??
+                                  ProcessPriority.Normal
+                                }
+                                disabled={rowBusy}
+                                onChange={(event) =>
+                                  setPriorityByPid((current) => ({
+                                    ...current,
+                                    [app.pid]: event.target
+                                      .value as ProcessPriority,
+                                  }))
+                                }
+                              >
+                                <option value={ProcessPriority.Idle}>Idle</option>
+                                <option value={ProcessPriority.Low}>Low</option>
+                                <option value={ProcessPriority.Normal}>
+                                  Normal
+                                </option>
+                                <option value={ProcessPriority.High}>High</option>
+                              </select>
+                            </label>
+                            <button
+                              type="button"
+                              className="btn btn--secondary btn--sm"
+                              disabled={rowBusy}
+                              onClick={() => void setPriority(app)}
+                            >
+                              Set
+                            </button>
+                          </div>
+                        </td>
+                      </>
                     ) : null}
                   </tr>
                 )

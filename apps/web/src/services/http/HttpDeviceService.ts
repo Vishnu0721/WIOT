@@ -166,7 +166,7 @@ export class HttpDeviceService implements IDeviceService {
     )
   }
 
-  deleteCommand(
+  async deleteCommand(
     deviceId: string,
     commandId: string,
   ): Promise<ServiceResponse<{ commandId: string; deviceId: string }>> {

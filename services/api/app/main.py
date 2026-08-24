@@ -13,7 +13,9 @@ from app.errors import AppError, app_error_handler, error_body, http_error_handl
 from app.realtime.publisher import shutdown_realtime_publisher
 from app.repositories.mongo.client import close_mongo_client, is_mongo_configured
 from app.services.agent_webhook import close_agent_webhook_client
+from app.services.command_backend_proxy import close_command_backend_client
 from app.routers import (
+    agent_commands,
     alerts,
     assistant,
     auth,
@@ -59,6 +61,7 @@ async def lifespan(_app: FastAPI):
                 evaluator_task.cancel()
         close_mongo_client()
         close_agent_webhook_client()
+        close_command_backend_client()
         shutdown_realtime_publisher()
         logger.info("wIoT API shutdown complete")
 
@@ -102,6 +105,7 @@ def create_app() -> FastAPI:
     application.include_router(devices.router, prefix="/api/v1")
     application.include_router(diagnostics.router, prefix="/api/v1")
     application.include_router(commands.router, prefix="/api/v1")
+    application.include_router(agent_commands.router, prefix="/api/v1")
     application.include_router(telemetry.router, prefix="/api/v1")
     application.include_router(alerts.router, prefix="/api/v1")
     application.include_router(cep.router, prefix="/api/v1")

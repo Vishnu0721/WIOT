@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   CommandStatus,
@@ -15,6 +15,10 @@ import { useAsyncResource } from '@/shared/hooks/useAsyncResource'
 import { invalidateResources } from '@/shared/lib/resourceBus'
 import { formatRelativeTime } from '@/shared/lib/format'
 import { friendlyCommandNote } from '@/shared/lib/commandNote'
+import {
+  commandStatusLabel,
+  isCommandInFlight,
+} from '@/shared/lib/commandStatus'
 
 interface DeviceCommandsProps {
   device: Device
@@ -30,7 +34,7 @@ const COMMANDS = [
   {
     type: CommandType.Shutdown,
     title: 'Shut down',
-    description: 'Schedule a full shutdown through the OS agent webhook.',
+    description: 'Schedule a full shutdown through the OS agent.',
     cardClass: 'command-card--shutdown',
   },
   {
@@ -72,6 +76,8 @@ function commandTypeLabel(type: DeviceCommand['type']): string {
       return 'Start process'
     case CommandType.FreeCpu:
       return 'Free CPU'
+    case CommandType.SetProcessPriority:
+      return 'Set priority'
     default:
       return type
   }
@@ -80,6 +86,7 @@ function commandTypeLabel(type: DeviceCommand['type']): string {
 function statusClass(status: DeviceCommand['status']): string {
   switch (status) {
     case CommandStatus.Sent:
+      return 'badge badge--cmd-sent'
     case CommandStatus.Acked:
       return 'badge badge--cmd-sent'
     case CommandStatus.Failed:
@@ -112,7 +119,6 @@ export function DeviceCommands({ device }: DeviceCommandsProps) {
   const { devices } = useServices()
   const canCommand = hasRole(UserRole.Admin)
   const [busyType, setBusyType] = useState<string | null>(null)
-  const [busyCommandId, setBusyCommandId] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [otaVersion, setOtaVersion] = useState('1.0.0')
@@ -134,6 +140,50 @@ export function DeviceCommands({ device }: DeviceCommandsProps) {
     { invalidateOn: ['commands'] },
   )
 
+  // Poll while any command is still pending/dispatched (agent pull model).
+  // Pause when the tab is hidden; back off after long in-flight waits.
+  const hasInFlight = (historyQuery.data ?? []).some((cmd) =>
+    isCommandInFlight(cmd.status),
+  )
+  useEffect(() => {
+    if (!hasInFlight) return
+
+    let cancelled = false
+    let timer: number | null = null
+    const startedAt = Date.now()
+    const maxMs = 12 * 60 * 1000
+
+    function schedule(delayMs: number) {
+      timer = window.setTimeout(() => {
+        if (cancelled) return
+        if (document.visibilityState === 'hidden') {
+          schedule(4000)
+          return
+        }
+        if (Date.now() - startedAt > maxMs) return
+        invalidateResources('commands')
+        const elapsed = Date.now() - startedAt
+        const next =
+          elapsed < 30_000 ? 3000 : elapsed < 120_000 ? 5000 : 8000
+        schedule(next)
+      }, delayMs)
+    }
+
+    function onVisibility() {
+      if (document.visibilityState === 'visible' && !cancelled) {
+        invalidateResources('commands')
+      }
+    }
+
+    document.addEventListener('visibilitychange', onVisibility)
+    schedule(3000)
+    return () => {
+      cancelled = true
+      if (timer != null) window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [hasInFlight, device.id])
+
   if (!canCommand) {
     return null
   }
@@ -151,10 +201,12 @@ export function DeviceCommands({ device }: DeviceCommandsProps) {
       return
     }
 
-    const status = result.data.status
+    const status = commandStatusLabel(result.data.status)
     const note = result.data.note?.trim()
     setMessage(
-      note ? `“${title}” → ${status}. ${note}` : `“${title}” → ${status}.`,
+      note
+        ? `“${title}” → ${status}. ${note}`
+        : `“${title}” → ${status}. Waiting for agent…`,
     )
     invalidateResources('commands')
   }
@@ -264,26 +316,6 @@ export function DeviceCommands({ device }: DeviceCommandsProps) {
     )
   }
 
-  async function removeHistory(command: DeviceCommand) {
-    const label = commandTypeLabel(command.type)
-    const confirmed = window.confirm(
-      `Remove this ${label} log from the portal? This does not undo the command on the device.`,
-    )
-    if (!confirmed) return
-
-    setBusyCommandId(command.id)
-    setError(null)
-    setMessage(null)
-    const result = await devices.deleteCommand(device.id, command.id)
-    setBusyCommandId(null)
-    if (!result.ok) {
-      setError(result.error.message)
-      return
-    }
-    setMessage(`Removed ${label} from portal history.`)
-    invalidateResources('commands')
-  }
-
   const recent = (historyQuery.data ?? []).slice(0, 8)
   const liveError = friendlyCommandNote(error)
   const liveMessage = friendlyCommandNote(message)
@@ -294,10 +326,12 @@ export function DeviceCommands({ device }: DeviceCommandsProps) {
         <div>
           <div className="panel__eyebrow-row">
             <h2 className="panel__title">Device commands</h2>
-            <span className="badge badge--webhook">Webhook</span>
+            <span className="badge badge--webhook">Queue</span>
           </div>
           <p className="panel__subtitle">
-            Send a command to this device’s agent. Results show below.
+            Commands go through the portal API to{' '}
+            <code>wiot-backend.onrender.com</code>. After send: Pending →
+            Dispatched → Completed. The browser never holds the admin token.
           </p>
         </div>
       </div>
@@ -546,8 +580,8 @@ export function DeviceCommands({ device }: DeviceCommandsProps) {
       <div className="command-history">
         <h3 className="command-history__title">Recent commands</h3>
         <p className="panel__subtitle">
-          Remove clears this portal log only. It does not undo the command on
-          the device.
+          Newest first from the command backend. Polls while status is Pending
+          or Dispatched.
         </p>
         {historyQuery.isLoading ? (
           <p className="panel__footer-note">Loading command history…</p>
@@ -564,37 +598,47 @@ export function DeviceCommands({ device }: DeviceCommandsProps) {
                 <div className="command-log__head">
                   <strong>{commandTypeLabel(command.type)}</strong>
                   <span className={statusClass(command.status)}>
-                    {command.status}
+                    {commandStatusLabel(command.status)}
                   </span>
                   <span className="command-log__when">
                     {formatRelativeTime(command.createdAt)}
                   </span>
-                  <button
-                    type="button"
-                    className="btn btn--ghost btn--sm"
-                    disabled={busyCommandId === command.id}
-                    onClick={() => void removeHistory(command)}
-                  >
-                    {busyCommandId === command.id ? 'Removing…' : 'Remove'}
-                  </button>
                 </div>
+                <p className="command-log__meta">Device: {command.deviceId}</p>
                 <CommandNote raw={command.note} />
+                {command.ackMessage ? (
+                  <p className="command-log__ack">
+                    Result: {command.ackMessage}
+                    {command.ackSuccess === true
+                      ? ' ✓'
+                      : command.ackSuccess === false
+                        ? ' ✗'
+                        : ''}
+                  </p>
+                ) : null}
               </li>
             ))}
           </ul>
         )}
+        {historyQuery.softError ? (
+          <p className="panel__footer-note" role="status">
+            Status refresh delayed: {historyQuery.softError}. Showing last
+            known commands.
+            {historyQuery.isRefreshing ? ' Refreshing…' : ''}
+          </p>
+        ) : historyQuery.isRefreshing ? (
+          <p className="panel__footer-note">Refreshing status…</p>
+        ) : null}
       </div>
 
       <details className="command-help">
         <summary>How delivery works</summary>
         <p>
-          The agent must be registered with a reachable <code>webhook_url</code>.
-          History is stored in <code>portal_commands</code> when Mongo is
-          configured. Process stop / suspend / resume live on device detail →
-          Running apps. Advanced shell / start / free CPU need agent
-          allow-list entries. OTA needs an HTTPS host; RDP needs{' '}
-          <code>rdp_reset</code>. Device list:{' '}
-          <Link to="/devices">Devices</Link>.
+          Commands go through the portal API (
+          <code>POST /api/v1/devices/…/commands</code>), which forwards to
+          Render with a server-side admin token. A successful send means{' '}
+          Pending — the agent polls independently. Flow: Pending → Dispatched →
+          Completed ✓. Device list: <Link to="/devices">Devices</Link>.
         </p>
       </details>
     </section>

@@ -185,6 +185,9 @@ export interface DeviceCommand {
   requestedBy: string
   createdAt: string
   note?: string | null
+  /** From teammate backend ack payload when present. */
+  ackSuccess?: boolean | null
+  ackMessage?: string | null
 }
 
 export interface QueueCommandInput {

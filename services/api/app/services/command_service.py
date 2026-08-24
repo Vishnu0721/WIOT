@@ -34,6 +34,10 @@ from app.services.agent_webhook import (
     validate_shell_command,
     validate_start_process_command,
 )
+from app.services.command_backend_proxy import (
+    CommandBackendProxy,
+    remote_backend_enabled,
+)
 from app.services.device_service import DeviceService
 
 logger = logging.getLogger("wiot.api.commands")
@@ -257,9 +261,25 @@ class CommandService:
             return payload.note
         if memory_mode:
             return (
-                "Queued in memory mode. Configure MONGODB_URI and register "
-                "the OS agent webhook_url to deliver live."
+                "Queued in memory mode. Configure MONGODB_URI so the agent "
+                "can poll portal_commands (or enable webhook delivery)."
             )
+        if self._settings.resolved_command_delivery_mode == "queue":
+            if payload.type == CommandType.OTA and ota is not None:
+                return f"Queued OTA {ota.version} — waiting for agent poll…"
+            if process is not None and payload.type in {
+                CommandType.STOP_PROCESS,
+                CommandType.SUSPEND_PROCESS,
+                CommandType.RESUME_PROCESS,
+                CommandType.SET_PROCESS_PRIORITY,
+            }:
+                target = (
+                    f"pid {process.pid}"
+                    if process.pid is not None
+                    else f"name {process.name}"
+                )
+                return f"Queued {payload.type.value} ({target}) — waiting for agent poll…"
+            return "Queued — waiting for agent to poll portal_commands…"
         if payload.type == CommandType.OTA and ota is not None:
             return f"Queued OTA {ota.version} — delivering to agent webhook…"
         if payload.type == CommandType.RDP_RESET:
@@ -304,6 +324,28 @@ class CommandService:
         free_cpu = self._resolve_free_cpu(payload)
         self._assert_deliverable(payload, device, ota=ota, process=process)
 
+        # Teammate Render pull-model: portal API holds ADMIN_TOKEN, browser does not.
+        if remote_backend_enabled(self._settings):
+            saved = CommandBackendProxy(self._settings).send_command(
+                device_id,
+                payload,
+                ota=ota,
+                process=process,
+                shell=shell,
+                start_process=start_process,
+                free_cpu=free_cpu,
+            )
+            if not saved.requested_by or saved.requested_by == "portal":
+                saved = saved.model_copy(update={"requested_by": requested_by.id})
+            try:
+                self._publish(device_id, saved)
+            except Exception:  # noqa: BLE001
+                logger.exception(
+                    "Realtime publish failed after remote send for %s — command still queued",
+                    saved.id,
+                )
+            return saved
+
         # Memory/demo mode has no OS-agent registry — queue only (in-memory).
         if not self._use_mongo():
             command = CommandOut(
@@ -334,6 +376,56 @@ class CommandService:
         )
         saved = self._persist(command)
         self._publish(device_id, saved)
+
+        mode = self._settings.resolved_command_delivery_mode
+        if mode == "queue":
+            # Pull model: leave as queued for agent poll + ACK. Optional
+            # best-effort webhook push upgrades to sent; never fail the POST.
+            try:
+                delivery = deliver_command_to_agent(
+                    portal_device_id=device_id,
+                    command_type=payload.type,
+                    settings=self._settings,
+                    ota=ota,
+                    process=process,
+                    shell=shell,
+                    start_process=start_process,
+                    free_cpu=free_cpu,
+                    command_id=saved.id,
+                )
+            except PyMongoError as exc:
+                logger.warning(
+                    "Queue mode: webhook resolve skipped for %s: %s",
+                    saved.id,
+                    exc,
+                )
+                return saved
+
+            if delivery.ok:
+                updated = saved.model_copy(
+                    update={
+                        "status": CommandStatus.SENT,
+                        "note": (
+                            f"{delivery.message} "
+                            "(also queued for agent poll if needed)."
+                        ),
+                    }
+                )
+                try:
+                    saved = self._persist(updated)
+                except AppError:
+                    logger.exception(
+                        "Queue mode: SENT persist failed for %s", saved.id
+                    )
+                    saved = updated
+                self._publish(device_id, saved)
+            else:
+                logger.info(
+                    "Queue mode: webhook unreachable for %s — left pending: %s",
+                    saved.id,
+                    delivery.message,
+                )
+            return saved
 
         try:
             delivery = deliver_command_to_agent(
@@ -389,7 +481,6 @@ class CommandService:
         try:
             saved = self._persist(updated)
         except AppError as exc:
-            # Agent already accepted the command — do not leave row stuck at queued.
             logger.error(
                 "Command %s delivered but SENT persist failed: %s",
                 saved.id,
@@ -399,8 +490,76 @@ class CommandService:
         self._publish(device_id, saved)
         return saved
 
+    def list_pending_for_device(self, device_id: str) -> list[CommandOut]:
+        """Commands waiting for agent poll (status=queued)."""
+        return [
+            cmd
+            for cmd in self.list_for_device(device_id)
+            if cmd.status == CommandStatus.QUEUED
+        ]
+
+    def claim_for_agent(self, command_id: str, device_id: str) -> CommandOut:
+        """Mark queued → sent when the agent picks up the command."""
+        command = self._require_command(command_id, device_id)
+        if command.status == CommandStatus.QUEUED:
+            updated = command.model_copy(
+                update={
+                    "status": CommandStatus.SENT,
+                    "note": "Dispatched — claimed by agent poll.",
+                }
+            )
+            saved = self._persist(updated) if self._use_mongo() else self._uow.commands.save(updated)
+            self._publish(device_id, saved)
+            return saved
+        return command
+
+    def ack_from_agent(
+        self,
+        command_id: str,
+        device_id: str,
+        *,
+        success: bool,
+        message: str | None,
+    ) -> CommandOut:
+        """Agent finished work — mark acked or failed."""
+        command = self._require_command(command_id, device_id)
+        note = (message or "").strip() or (
+            "Agent reported success." if success else "Agent reported failure."
+        )
+        updated = command.model_copy(
+            update={
+                "status": CommandStatus.ACKED if success else CommandStatus.FAILED,
+                "note": note,
+            }
+        )
+        if self._use_mongo():
+            saved = self._persist(updated)
+        else:
+            saved = self._uow.commands.save(updated)
+        self._publish(device_id, saved)
+        return saved
+
+    def _require_command(self, command_id: str, device_id: str) -> CommandOut:
+        try:
+            command = self._commands().get(command_id)
+        except PyMongoError as exc:
+            raise AppError(
+                "MONGO_UNAVAILABLE",
+                f"Could not load command: {explain_mongo_error(exc)}",
+                status_code=503,
+            ) from exc
+        if command is None or command.device_id != device_id:
+            raise AppError(
+                "COMMAND_NOT_FOUND",
+                "That command was not found for this device.",
+                status_code=404,
+            )
+        return command
+
     def list_for_device(self, device_id: str) -> list[CommandOut]:
         self._require_device(device_id)
+        if remote_backend_enabled(self._settings):
+            return CommandBackendProxy(self._settings).list_commands(device_id)
         if not self._use_mongo():
             return self._uow.commands.list_for_device(device_id)
         try:
@@ -415,6 +574,12 @@ class CommandService:
     def delete_for_device(self, device_id: str, command_id: str) -> CommandDeleteOut:
         """Remove a portal history row only — does not undo the agent action."""
         self._require_device(device_id)
+        if remote_backend_enabled(self._settings):
+            raise AppError(
+                "COMMAND_UNSUPPORTED",
+                "Removing command history is not available on the command backend.",
+                status_code=400,
+            )
         repo = self._commands()
         try:
             command = repo.get(command_id)

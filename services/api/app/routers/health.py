@@ -65,6 +65,10 @@ def health(settings: Settings = Depends(get_settings)) -> SuccessEnvelope[dict]:
             "storage": storage["mode"],
             "storageDetail": storage,
             "realtime": realtime,
+            "commandBackend": {
+                "configured": bool(settings.resolved_command_backend_token),
+                "url": settings.resolved_command_backend_url,
+            },
             "version": "0.1.0",
         }
     )

@@ -45,6 +45,11 @@ class Settings(BaseSettings):
     mongodb_portal_users_collection: str = "portal_users"
     webhook_auth_token: str = ""
     agent_webhook_timeout_seconds: float = Field(default=20.0, ge=2.0, le=60.0)
+    # queue = store pending for agent poll (default); webhook = push and fail HTTP if unreachable
+    command_delivery_mode: str = "queue"
+    # Teammate Render command backend (server-side only — never expose to Vite).
+    command_backend_url: str = "https://wiot-backend.onrender.com"
+    command_backend_token: str = ""
     # Optional portal-side OTA host allow-list (comma-separated). Empty = defer to agent.
     ota_allowed_hosts: str = ""
     local_cache_enabled: bool = True
@@ -123,6 +128,35 @@ class Settings(BaseSettings):
         return (
             self.webhook_auth_token
             or os.getenv("WEBHOOK_AUTH_TOKEN")
+            or ""
+        ).strip()
+
+    @property
+    def resolved_command_delivery_mode(self) -> str:
+        """queue (agent pull) or webhook (push to agent listener)."""
+        raw = (
+            self.command_delivery_mode
+            or os.getenv("COMMAND_DELIVERY_MODE")
+            or "queue"
+        ).strip().lower()
+        return raw if raw in {"queue", "webhook"} else "queue"
+
+    @property
+    def resolved_command_backend_url(self) -> str:
+        """Teammate Render base URL for /api/send-command and history."""
+        return (
+            self.command_backend_url
+            or os.getenv("COMMAND_BACKEND_URL")
+            or "https://wiot-backend.onrender.com"
+        ).strip().rstrip("/")
+
+    @property
+    def resolved_command_backend_token(self) -> str:
+        """Render ADMIN_TOKEN — server-side only (never VITE_*)."""
+        return (
+            self.command_backend_token
+            or os.getenv("COMMAND_BACKEND_TOKEN")
+            or os.getenv("ADMIN_TOKEN")
             or ""
         ).strip()
 
