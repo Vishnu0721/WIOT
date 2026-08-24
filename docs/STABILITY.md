@@ -17,7 +17,7 @@
 - Realtime validates notify payloads (single or `events[]`)
 - Socket.IO ping/timeouts + graceful shutdown
 - Start scripts refuse busy ports instead of silent bind failures
-- Command delivery: all agent webhook commands (restart, shutdown, OTA, RDP, shell, process, free_cpu)
+- Command delivery: wait up to 20s for agent webhook (connect retries in-window; no re-POST after read timeout)
 - Fleet diagnostics notes include webhook registry readiness (`devices` collection)
 - Realtime notify uses a 20s circuit breaker so a down socket service does not stall commands
 - Fleet disk cache survives OneDrive file locks (in-place overwrite + rate-limited warnings)

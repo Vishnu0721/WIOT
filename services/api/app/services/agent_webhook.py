@@ -17,8 +17,11 @@ Matches the osagent contract:
     start_process:    { "command": "start_process", "device_id", "command_id", "executable", "args"? }
     free_cpu:         { "command": "free_cpu", "device_id", "command_id", "threshold", "limit", "action" }
 
-`command_id` is additive so the agent can ignore duplicate deliveries. Do not retry
-after the POST may have reached the agent (timeouts are not retried).
+`command_id` is additive so the agent can ignore duplicate deliveries.
+
+Delivery waits up to WIOT_AGENT_WEBHOOK_TIMEOUT_SECONDS (default 20s):
+  - Connect failures are retried within that window (agent may still be starting).
+  - Once the POST may have reached the agent (read/timeout after send), do not retry.
 """
 
 from __future__ import annotations
@@ -26,6 +29,7 @@ from __future__ import annotations
 import logging
 import re
 import threading
+import time
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlparse
@@ -501,22 +505,60 @@ def deliver_command_to_agent(
         payload["limit"] = free_cpu.limit
         payload["action"] = free_cpu.action
 
-    timeout = httpx.Timeout(cfg.agent_webhook_timeout_seconds, connect=3.0)
+    timeout_budget = float(cfg.agent_webhook_timeout_seconds)
+    connect_cap = min(3.0, timeout_budget)
+    retry_pause = 1.5
+    deadline = time.monotonic() + timeout_budget
+
     client = _get_http_client()
     response: httpx.Response | None = None
-    last_error: httpx.HTTPError | None = None
-    # Retry connect failures only. Timeouts after send are not retried —
-    # the agent may already be running the command.
-    for attempt in range(2):
+    last_error: BaseException | None = None
+    attempt = 0
+    # Retry connect failures within the wait window. Never re-POST after the
+    # request may have reached the agent (read timeout / post-send errors).
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        attempt += 1
+        timeout = httpx.Timeout(
+            connect=min(connect_cap, remaining),
+            read=remaining,
+            write=min(10.0, remaining),
+            pool=min(connect_cap, remaining),
+        )
         try:
-            response = client.post(url, json=payload, headers=headers, timeout=timeout)
+            response = client.post(
+                url, json=payload, headers=headers, timeout=timeout
+            )
             last_error = None
             break
         except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
             last_error = exc
-            if attempt == 0:
-                logger.warning("Agent webhook connect failed, retrying once: %s", exc)
-                continue
+            remaining = deadline - time.monotonic()
+            if remaining <= 0.05:
+                break
+            pause = min(retry_pause, remaining)
+            logger.warning(
+                "Agent webhook connect failed (attempt %s, %.1fs left), "
+                "retrying in %.1fs: %s",
+                attempt,
+                remaining,
+                pause,
+                exc,
+            )
+            time.sleep(pause)
+            continue
+        except httpx.TimeoutException as exc:
+            # Connection may have succeeded; agent might already be running.
+            last_error = exc
+            logger.warning(
+                "Agent webhook timed out after send at %s (waited up to %.0fs): %s",
+                url,
+                timeout_budget,
+                exc,
+            )
+            break
         except httpx.HTTPError as exc:
             last_error = exc
             break
@@ -529,10 +571,23 @@ def deliver_command_to_agent(
                 " The registered URL is localhost — that only works when the "
                 "portal API runs on the same machine as the agent."
             )
+        if isinstance(last_error, httpx.TimeoutException) and not isinstance(
+            last_error, (httpx.ConnectTimeout,)
+        ):
+            message = (
+                f"No response from agent webhook at {url} within "
+                f"{timeout_budget:.0f}s (agent may already be running the "
+                f"command). Last error: {last_error}.{extra}"
+            ).strip()
+        else:
+            message = (
+                f"Could not reach agent webhook at {url} within "
+                f"{timeout_budget:.0f}s: {last_error}.{extra}"
+            ).strip()
         return AgentDeliveryResult(
             ok=False,
             status_code=None,
-            message=f"Could not reach agent webhook at {url}: {last_error}.{extra}".strip(),
+            message=message,
         )
 
     body: dict[str, Any] | None

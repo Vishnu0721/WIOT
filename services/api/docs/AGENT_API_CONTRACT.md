@@ -153,7 +153,9 @@ Portal maps all agent allow-list commands:
 
 Delivered as `{ "command": "restart", "device_id": "<WIOT-…>", "command_id": "<portal-cmd-id>" }`.
 
-The agent should treat `command_id` as optional and **ignore a duplicate id** (portal retries only connection failures, not timeouts).
+The agent should treat `command_id` as optional and **ignore a duplicate id**.
+
+Delivery waits up to `WIOT_AGENT_WEBHOOK_TIMEOUT_SECONDS` (default **20s**): connect failures are retried inside that window; after the POST may have reached the agent (read timeout), the portal does **not** re-send.
 
 `webhook_url` in Mongo should be the listener **base** (`http://127.0.0.1:5000`) **or** already include `/command`. The portal posts to `/command` once — it will not produce `/command/command`.
 
