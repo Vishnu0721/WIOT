@@ -13,7 +13,10 @@ from app.errors import AppError, app_error_handler, error_body, http_error_handl
 from app.realtime.publisher import shutdown_realtime_publisher
 from app.repositories.mongo.client import close_mongo_client, is_mongo_configured
 from app.services.agent_webhook import close_agent_webhook_client
-from app.services.command_backend_proxy import close_command_backend_client
+from app.services.command_backend_proxy import (
+    close_command_backend_client,
+    warm_command_backend,
+)
 from app.routers import (
     agent_commands,
     alerts,
@@ -50,10 +53,17 @@ async def lifespan(_app: FastAPI):
             name="wiot-alert-evaluator",
         )
 
+    # Wake Render in the background so first send-command is less likely to 502.
+    warmup_task = asyncio.create_task(
+        asyncio.to_thread(warm_command_backend, settings),
+        name="wiot-command-backend-warmup",
+    )
+
     try:
         yield
     finally:
         stop_event.set()
+        warmup_task.cancel()
         if evaluator_task is not None:
             try:
                 await asyncio.wait_for(evaluator_task, timeout=10)

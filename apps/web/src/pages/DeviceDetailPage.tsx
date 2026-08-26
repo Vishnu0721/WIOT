@@ -68,7 +68,30 @@ export function DeviceDetailPage() {
             ? `ID ${deviceLabel.shortId}`
             : undefined
         }
-        actions={<BackToDevices />}
+        actions={
+          <>
+            <button
+              type="button"
+              className="btn btn--secondary"
+              onClick={retryAll}
+              disabled={
+                deviceQuery.isLoading ||
+                historyQuery.isLoading ||
+                appsQuery.isLoading ||
+                deviceQuery.isRefreshing ||
+                historyQuery.isRefreshing ||
+                appsQuery.isRefreshing
+              }
+            >
+              {deviceQuery.isRefreshing ||
+              historyQuery.isRefreshing ||
+              appsQuery.isRefreshing
+                ? 'Refreshing…'
+                : 'Refresh'}
+            </button>
+            <BackToDevices />
+          </>
+        }
       />
 
       <DataSourceBanner meta={staleMeta} onRetry={retryAll} />
@@ -178,8 +201,9 @@ export function DeviceDetailPage() {
                 <div>
                   <h2 className="panel__title">Running apps</h2>
                   <p className="panel__subtitle">
-                    Sorted A–Z. Search by name; admins can stop, suspend, or
-                    resume via the webhook.
+                    Sorted A–Z. Search by name. Admins can set process priority
+                    here; Free CPU and other commands are on Devices → ⋮ →
+                    Webhook.
                   </p>
                 </div>
               </div>

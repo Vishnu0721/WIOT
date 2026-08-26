@@ -1,8 +1,10 @@
 import { fail, ok, type DataMeta, type ServiceResponse } from '@/domain/types'
 
 const DEFAULT_BASE = 'http://127.0.0.1:8000'
-const GET_TIMEOUT_MS = 15_000
-const MUTATION_TIMEOUT_MS = 45_000
+const GET_TIMEOUT_MS = 20_000
+const MUTATION_TIMEOUT_MS = 60_000
+const GET_RETRY_LIMIT = 2
+const RETRYABLE_STATUS = new Set([408, 425, 429, 500, 502, 503, 504])
 
 /**
  * API base URL.
@@ -76,6 +78,22 @@ function isAbortError(error: unknown): boolean {
   return error instanceof Error && error.name === 'AbortError'
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    globalThis.setTimeout(resolve, ms)
+  })
+}
+
+function friendlyHttpMessage(status: number, statusText: string): string {
+  if (status === 502 || status === 503 || status === 504) {
+    return (
+      'Service temporarily unavailable (Bad Gateway / restarting). ' +
+      'Usually the API is reloading or Render is waking — retry in a few seconds.'
+    )
+  }
+  return statusText || 'Request failed'
+}
+
 export class ApiClient {
   private readonly baseUrl: string
   private readonly getToken: () => string | null
@@ -99,7 +117,7 @@ export class ApiClient {
       }
     }
 
-    const pending = this.send<T>(path, method, init)
+    const pending = this.sendWithRetries<T>(path, method, init)
     if (method === 'GET' && !init.signal) {
       this.inflight.set(key, pending as Promise<ServiceResponse<unknown>>)
       void pending.finally(() => {
@@ -113,6 +131,34 @@ export class ApiClient {
       })
     }
     return pending
+  }
+
+  private async sendWithRetries<T>(
+    path: string,
+    method: string,
+    init: RequestInit,
+  ): Promise<ServiceResponse<T>> {
+    const retries = method === 'GET' || method === 'HEAD' ? GET_RETRY_LIMIT : 0
+    let last: ServiceResponse<T> | null = null
+
+    for (let attempt = 0; attempt <= retries; attempt += 1) {
+      last = await this.send<T>(path, method, init)
+      if (last.ok) return last
+
+      const retryable =
+        attempt < retries &&
+        (last.error.code === 'NETWORK_ERROR' ||
+          last.error.code === 'API_UNAVAILABLE' ||
+          last.error.code === 'HTTP_ERROR' ||
+          /bad gateway|unavailable|timed out|failed to fetch/i.test(
+            last.error.message,
+          ))
+
+      if (!retryable) return last
+      await sleep(400 * (attempt + 1))
+    }
+
+    return last ?? fail('NETWORK_ERROR', 'Request failed')
   }
 
   private async send<T>(
@@ -164,10 +210,22 @@ export class ApiClient {
         if (isErrorPayload(payload)) {
           return fail(
             payload.error?.code ?? 'HTTP_ERROR',
-            payload.error?.message ?? (response.statusText || 'Request failed'),
+            payload.error?.message ?? friendlyHttpMessage(
+              response.status,
+              response.statusText,
+            ),
           )
         }
-        return fail('HTTP_ERROR', response.statusText || 'Request failed')
+        if (RETRYABLE_STATUS.has(response.status)) {
+          return fail(
+            'API_UNAVAILABLE',
+            friendlyHttpMessage(response.status, response.statusText),
+          )
+        }
+        return fail(
+          'HTTP_ERROR',
+          friendlyHttpMessage(response.status, response.statusText),
+        )
       }
 
       if (!payload || payload.ok !== true || !('data' in payload)) {

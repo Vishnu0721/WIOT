@@ -379,6 +379,103 @@
   background: var(--color-border);
 }
 
+.kebab__item--submenu {
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.kebab__chevron {
+  color: var(--color-text-subtle);
+  font-weight: 700;
+}
+
+.kebab__flyout {
+  position: fixed;
+  z-index: 90;
+  min-width: 11rem;
+  max-width: min(16rem, calc(100vw - 1rem));
+  padding: 0.35rem;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  max-height: min(22rem, calc(100vh - 1rem));
+}
+
+.device-actions-message {
+  margin: 0 0 var(--space-3);
+  padding: 0.65rem 0.85rem;
+  border-radius: var(--radius-sm);
+  background: var(--color-success-soft);
+  color: var(--color-success);
+  font-size: 0.88rem;
+}
+
+.cmd-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  padding: var(--space-4);
+  background: rgb(28 42 54 / 0.35);
+}
+
+.cmd-modal__panel {
+  width: min(28rem, 100%);
+  max-height: min(90vh, 40rem);
+  overflow: auto;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+}
+
+.cmd-modal__header {
+  padding: var(--space-4) var(--space-4) var(--space-2);
+}
+
+.cmd-modal__title {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.cmd-modal__sub {
+  margin: 0.35rem 0 0;
+  color: var(--color-text-muted);
+  font-size: 0.86rem;
+}
+
+.cmd-modal__body {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-4) var(--space-3);
+}
+
+.cmd-modal__footer {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  border-top: 1px solid var(--color-border);
+}
+
+.cmd-modal__error {
+  margin: 0;
+  color: var(--color-danger);
+  font-size: 0.86rem;
+}
+
+.cmd-modal__message {
+  margin: 0;
+  color: var(--color-text);
+  font-size: 0.92rem;
+  line-height: 1.45;
+}
+
 .device-card__top-end {
   display: flex;
   align-items: center;

@@ -1,5 +1,6 @@
 import { Link, Outlet } from 'react-router-dom'
 import { useAuth } from '@/app/providers/useAuth'
+import { DevDataModeBanner } from '@/shared/ui/DevDataModeBanner'
 import type { ReactNode } from 'react'
 
 interface AppShellProps {
@@ -44,7 +45,10 @@ export function AppShell({ children }: AppShellProps) {
       </header>
 
       <main id="main-content" className="shell__main" tabIndex={-1}>
-        <div className="shell__content">{children ?? <Outlet />}</div>
+        <div className="shell__content">
+          <DevDataModeBanner />
+          {children ?? <Outlet />}
+        </div>
       </main>
     </div>
   )

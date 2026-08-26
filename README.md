@@ -171,10 +171,30 @@ Live fleet data comes from **Atlas**. Portal `POST /api/v1/telemetry/batch` is d
 
 | Symptom | Likely cause |
 |---------|----------------|
+| Demo devices after a fresh clone | `.env` files are gitignored — copy yours (see below) |
 | Demo devices (Build Server, …) | API in memory mode — set `MONGODB_URI`, restart API, confirm `storage=mongo+memory` |
 | Login / API fetch fails | API not on :8000, or open portal at `localhost` instead of `127.0.0.1` |
-| Commands fail | Device has no `webhook_url` in Mongo, or agent listener unreachable from the API host |
+| Commands fail | Missing `WIOT_COMMAND_BACKEND_TOKEN` in `services/api/.env`, or device not enrolled on Render |
+| Intermittent **Bad Gateway** | Render free tier waking up, or local API restarting (`uvicorn --reload`). Retry after a few seconds; portal now auto-retries GETs and command proxy retries cold-start 502s |
 | Realtime “unreachable” | Realtime not running — optional; portal still works over HTTP |
+
+### Fresh clone shows demo data
+
+`.env` is not in git. After clone, a teammate must create local env files (or you share them securely):
+
+1. **Portal** `apps/web/.env`:
+   ```env
+   VITE_USE_API=true
+   VITE_API_BASE_URL=
+   VITE_REALTIME_ENABLED=true
+   VITE_REALTIME_URL=http://127.0.0.1:8010
+   ```
+2. **API** `services/api/.env` (or root `.env`): set `WIOT_MONGODB_URI` / `MONGODB_URI` to the same Atlas URI you use.
+3. Optionally `WIOT_COMMAND_BACKEND_TOKEN` for Render commands.
+4. Start API first, confirm `http://127.0.0.1:8000/health` shows `"storage": "mongo+memory"` (not `"memory"`).
+5. Restart Vite after creating `apps/web/.env`.
+
+Without (1) the UI uses **mock** devices. Without (2) the API seeds **demo** devices even if `VITE_USE_API=true`.
 
 ---
 

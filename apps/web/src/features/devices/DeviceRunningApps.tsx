@@ -12,6 +12,7 @@ import { useServices } from '@/app/providers/useServices'
 import { invalidateResources } from '@/shared/lib/resourceBus'
 import { friendlyCommandNote } from '@/shared/lib/commandNote'
 import { commandStatusLabel } from '@/shared/lib/commandStatus'
+import { ConfirmCommandModal } from '@/features/devices/deviceCommandModals'
 
 interface DeviceRunningAppsProps {
   device: Device
@@ -25,8 +26,9 @@ function sortApps(apps: RunningApp[]): RunningApp[] {
 }
 
 /**
- * Process actions via command backend (stop/suspend/resume/priority).
- * Power / OTA / shell commands stay on the Commands page.
+ * Running-apps list with priority controls.
+ * Stop / force / suspend / resume stay on Devices → ⋮ → Webhook (Free CPU)
+ * and related command surfaces — not duplicated as four buttons per row.
  */
 export function DeviceRunningApps({ device, apps }: DeviceRunningAppsProps) {
   const { hasRole } = useAuth()
@@ -39,6 +41,10 @@ export function DeviceRunningApps({ device, apps }: DeviceRunningAppsProps) {
   const [priorityByPid, setPriorityByPid] = useState<
     Record<number, ProcessPriority>
   >({})
+  const [pendingPriority, setPendingPriority] = useState<{
+    app: RunningApp
+    priority: ProcessPriority
+  } | null>(null)
 
   const sortedApps = useMemo(() => sortApps(apps), [apps])
 
@@ -71,80 +77,17 @@ export function DeviceRunningApps({ device, apps }: DeviceRunningAppsProps) {
         : `“${title}” → ${status}. Waiting for agent…`,
     )
     invalidateResources('commands', 'device')
+    setPendingPriority(null)
   }
 
-  async function stopApp(app: RunningApp, force: boolean) {
-    const label = force ? 'Force stop' : 'Stop'
-    const ok = window.confirm(
-      force
-        ? `Force-stop “${app.name}” (PID ${app.pid}) on ${device.name}?`
-        : `Stop “${app.name}” (PID ${app.pid}) on ${device.name}?`,
-    )
-    if (!ok) return
-    await send(
-      {
-        type: CommandType.StopProcess,
-        processPid: app.pid,
-        processName: app.name,
-        processForce: force,
-      },
-      `${label} ${app.name}`,
-      `${app.pid}-stop-${force ? 'force' : 'soft'}`,
-    )
-  }
-
-  async function suspendApp(app: RunningApp) {
-    const ok = window.confirm(
-      `Suspend “${app.name}” (PID ${app.pid}) on ${device.name}?`,
-    )
-    if (!ok) return
-    await send(
-      {
-        type: CommandType.SuspendProcess,
-        processPid: app.pid,
-        processName: app.name,
-      },
-      `Suspend ${app.name}`,
-      `${app.pid}-suspend`,
-    )
-  }
-
-  async function resumeApp(app: RunningApp) {
-    const ok = window.confirm(
-      `Resume “${app.name}” (PID ${app.pid}) on ${device.name}?`,
-    )
-    if (!ok) return
-    await send(
-      {
-        type: CommandType.ResumeProcess,
-        processPid: app.pid,
-        processName: app.name,
-      },
-      `Resume ${app.name}`,
-      `${app.pid}-resume`,
-    )
-  }
-
-  async function setPriority(app: RunningApp) {
+  function requestSetPriority(app: RunningApp) {
     const priority = priorityByPid[app.pid] ?? ProcessPriority.Normal
-    const ok = window.confirm(
-      `Set “${app.name}” priority to ${priority} on ${device.name}?`,
-    )
-    if (!ok) return
-    await send(
-      {
-        type: CommandType.SetProcessPriority,
-        processPid: app.pid,
-        processName: app.name,
-        processPriority: priority,
-      },
-      `Priority ${priority} · ${app.name}`,
-      `${app.pid}-priority`,
-    )
+    setPendingPriority({ app, priority })
   }
 
   const liveError = friendlyCommandNote(error)
   const liveMessage = friendlyCommandNote(message)
+  const priorityBusy = busyKey?.endsWith('-priority') ?? false
 
   return (
     <>
@@ -191,18 +134,13 @@ export function DeviceRunningApps({ device, apps }: DeviceRunningAppsProps) {
               <th>PID</th>
               <th>CPU</th>
               <th>Memory</th>
-              {canCommand ? (
-                <>
-                  <th>Actions</th>
-                  <th>Priority</th>
-                </>
-              ) : null}
+              {canCommand ? <th>Priority</th> : null}
             </tr>
           </thead>
           <tbody>
             {filteredApps.length === 0 ? (
               <tr>
-                <td colSpan={canCommand ? 6 : 4}>
+                <td colSpan={canCommand ? 5 : 4}>
                   {search.trim()
                     ? 'No applications match your search.'
                     : 'No running apps reported.'}
@@ -210,7 +148,8 @@ export function DeviceRunningApps({ device, apps }: DeviceRunningAppsProps) {
               </tr>
             ) : (
               filteredApps.map((app) => {
-                const rowBusy = busyKey?.startsWith(`${app.pid}-`) ?? false
+                const rowBusy =
+                  busyKey === `${app.pid}-priority` || priorityBusy
                 return (
                   <tr key={`${app.pid}-${app.name}`}>
                     <td>{app.name}</td>
@@ -218,83 +157,45 @@ export function DeviceRunningApps({ device, apps }: DeviceRunningAppsProps) {
                     <td>{app.cpuPercent}%</td>
                     <td>{app.memoryMb} MB</td>
                     {canCommand ? (
-                      <>
-                        <td>
-                          <div className="table__actions">
-                            <button
-                              type="button"
-                              className="btn btn--ghost btn--sm"
+                      <td>
+                        <div className="apps-priority">
+                          <label className="apps-priority__label">
+                            <span className="sr-only">
+                              Priority for {app.name}
+                            </span>
+                            <select
+                              className="field__control field__control--sm"
+                              value={
+                                priorityByPid[app.pid] ??
+                                ProcessPriority.Normal
+                              }
                               disabled={rowBusy}
-                              onClick={() => void stopApp(app, false)}
+                              onChange={(event) =>
+                                setPriorityByPid((current) => ({
+                                  ...current,
+                                  [app.pid]: event.target
+                                    .value as ProcessPriority,
+                                }))
+                              }
                             >
-                              Stop
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn--ghost btn--sm"
-                              disabled={rowBusy}
-                              onClick={() => void stopApp(app, true)}
-                            >
-                              Force
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn--ghost btn--sm"
-                              disabled={rowBusy}
-                              onClick={() => void suspendApp(app)}
-                            >
-                              Suspend
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn--ghost btn--sm"
-                              disabled={rowBusy}
-                              onClick={() => void resumeApp(app)}
-                            >
-                              Resume
-                            </button>
-                          </div>
-                        </td>
-                        <td>
-                          <div className="apps-priority">
-                            <label className="apps-priority__label">
-                              <span className="sr-only">
-                                Priority for {app.name}
-                              </span>
-                              <select
-                                className="field__control field__control--sm"
-                                value={
-                                  priorityByPid[app.pid] ??
-                                  ProcessPriority.Normal
-                                }
-                                disabled={rowBusy}
-                                onChange={(event) =>
-                                  setPriorityByPid((current) => ({
-                                    ...current,
-                                    [app.pid]: event.target
-                                      .value as ProcessPriority,
-                                  }))
-                                }
-                              >
-                                <option value={ProcessPriority.Idle}>Idle</option>
-                                <option value={ProcessPriority.Low}>Low</option>
-                                <option value={ProcessPriority.Normal}>
-                                  Normal
-                                </option>
-                                <option value={ProcessPriority.High}>High</option>
-                              </select>
-                            </label>
-                            <button
-                              type="button"
-                              className="btn btn--secondary btn--sm"
-                              disabled={rowBusy}
-                              onClick={() => void setPriority(app)}
-                            >
-                              Set
-                            </button>
-                          </div>
-                        </td>
-                      </>
+                              <option value={ProcessPriority.Idle}>Idle</option>
+                              <option value={ProcessPriority.Low}>Low</option>
+                              <option value={ProcessPriority.Normal}>
+                                Normal
+                              </option>
+                              <option value={ProcessPriority.High}>High</option>
+                            </select>
+                          </label>
+                          <button
+                            type="button"
+                            className="btn btn--secondary btn--sm"
+                            disabled={rowBusy}
+                            onClick={() => requestSetPriority(app)}
+                          >
+                            Set
+                          </button>
+                        </div>
+                      </td>
                     ) : null}
                   </tr>
                 )
@@ -303,6 +204,28 @@ export function DeviceRunningApps({ device, apps }: DeviceRunningAppsProps) {
           </tbody>
         </table>
       </div>
+
+      {pendingPriority ? (
+        <ConfirmCommandModal
+          device={device}
+          title="Set priority"
+          message={`Set “${pendingPriority.app.name}” (PID ${pendingPriority.app.pid}) to ${pendingPriority.priority}?`}
+          busy={priorityBusy}
+          onClose={() => setPendingPriority(null)}
+          onConfirm={() => {
+            void send(
+              {
+                type: CommandType.SetProcessPriority,
+                processPid: pendingPriority.app.pid,
+                processName: pendingPriority.app.name,
+                processPriority: pendingPriority.priority,
+              },
+              `Priority ${pendingPriority.priority} · ${pendingPriority.app.name}`,
+              `${pendingPriority.app.pid}-priority`,
+            )
+          }}
+        />
+      ) : null}
     </>
   )
 }

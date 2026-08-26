@@ -21,6 +21,7 @@ export function DeviceList({ devices }: DeviceListProps) {
   const [busyId, setBusyId] = useState<string | null>(null)
   const [openMenuId, setOpenMenuId] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
+  const [actionMessage, setActionMessage] = useState<string | null>(null)
   const closeMenu = useCallback(() => setOpenMenuId(null), [])
 
   async function handleEdit(device: Device) {
@@ -30,6 +31,7 @@ export function DeviceList({ devices }: DeviceListProps) {
     if (!name || name === device.name) return
 
     setActionError(null)
+    setActionMessage(null)
     setBusyId(device.id)
     const result = await deviceService.updateDevice(device.id, name)
     setBusyId(null)
@@ -42,11 +44,12 @@ export function DeviceList({ devices }: DeviceListProps) {
 
   async function handleDelete(device: Device) {
     const ok = window.confirm(
-      `Delete “${device.name}”? This removes its telemetry history and related alerts from the portal.`,
+      `Remove “${device.name}”? This removes its telemetry history and related alerts from the portal.`,
     )
     if (!ok) return
 
     setActionError(null)
+    setActionMessage(null)
     setBusyId(device.id)
     const result = await deviceService.deleteDevice(device.id)
     setBusyId(null)
@@ -70,6 +73,15 @@ export function DeviceList({ devices }: DeviceListProps) {
         onClose={closeMenu}
         onEdit={() => void handleEdit(device)}
         onDelete={() => void handleDelete(device)}
+        onFeedback={(message, kind) => {
+          if (kind === 'error') {
+            setActionMessage(null)
+            setActionError(message)
+          } else {
+            setActionError(null)
+            setActionMessage(message)
+          }
+        }}
       />
     )
   }
@@ -79,6 +91,11 @@ export function DeviceList({ devices }: DeviceListProps) {
       {actionError ? (
         <p className="device-actions-error" role="alert">
           {actionError}
+        </p>
+      ) : null}
+      {actionMessage ? (
+        <p className="device-actions-message" role="status">
+          {actionMessage}
         </p>
       ) : null}
 

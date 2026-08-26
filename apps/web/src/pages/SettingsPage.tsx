@@ -90,19 +90,19 @@ export function SettingsPage() {
               <div>
                 <h2 className="panel__title">Webhook channel</h2>
                 <p className="panel__subtitle">
-                  Remote commands open from Devices → ⋮ → Webhook.
+                  Devices → ⋮ → Webhook (hover) for quick commands.
                 </p>
               </div>
               <span className="badge badge--webhook">Webhook</span>
             </div>
             <div className="webhook-info">
               <p>
-                On the Devices list, open a row’s ⋮ menu and choose Webhook to
-                send Restart, Shutdown, OTA (with package metadata), or Reset
-                RDP. Advanced shell / start / free CPU live under Webhook →
-                Advanced. Process actions live on device detail → Running apps.
-                OTA needs an HTTPS host the agent allow-lists; RDP requires the
-                agent to allow-list <code>rdp_reset</code>.
+                On the Devices list, open a row’s ⋮ menu. Hover (or tap)
+                Webhook for Restart, RDP, OTA, and More (Shutdown, shell,
+                start process, free CPU). Use More → Actions for device detail
+                and running apps. OTA needs an HTTPS host the agent
+                allow-lists; RDP requires the agent to allow-list{' '}
+                <code>rdp_reset</code>.
               </p>
             </div>
           </section>

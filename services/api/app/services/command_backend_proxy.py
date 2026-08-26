@@ -41,11 +41,11 @@ _TERMINAL_FAIL = frozenset({"failed", "error"})
 _DISPATCHED = frozenset({"dispatched", "sent", "claimed"})
 _PENDING = frozenset({"pending", "queued"})
 
-# Transient transport / gateway failures — safe to retry (GET always; POST only
-# when no HTTP response was received).
+# Transient gateway / cold-start failures from Render or reverse proxies.
 _RETRY_STATUS = frozenset({408, 425, 429, 500, 502, 503, 504})
-_MAX_ATTEMPTS = 3
-_RETRY_BACKOFF_SEC = (0.35, 0.8)
+_MAX_ATTEMPTS = 4
+# Longer gaps: free-tier Render often needs a few seconds to wake.
+_RETRY_BACKOFF_SEC = (0.6, 1.5, 3.0)
 
 _client_lock = threading.Lock()
 _shared_client: httpx.Client | None = None
@@ -53,6 +53,22 @@ _shared_client: httpx.Client | None = None
 
 def remote_backend_enabled(settings: Settings) -> bool:
     return bool(settings.resolved_command_backend_token)
+
+
+def warm_command_backend(settings: Settings) -> None:
+    """Best-effort wake of Render so the first user command is less likely to 502."""
+    if not remote_backend_enabled(settings):
+        return
+    url = f"{settings.resolved_command_backend_url}/api/health"
+    try:
+        response = _http_client().get(url, timeout=20.0)
+        logger.info(
+            "Command backend warm-up %s → HTTP %s",
+            url,
+            response.status_code,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Command backend warm-up failed (non-fatal): %s", exc)
 
 
 def close_command_backend_client() -> None:
@@ -288,13 +304,51 @@ def _raise_http_error(
             "COMMAND_BACKEND_AUTH",
             f"Command backend rejected the admin token ({response.status_code}): "
             f"{detail}. Check WIOT_COMMAND_BACKEND_TOKEN in services/api/.env.",
-            status_code=502,
+            status_code=503,
+        )
+    if response.status_code in _RETRY_STATUS:
+        raise AppError(
+            code,
+            f"Command backend temporarily unavailable ({response.status_code}): "
+            f"{detail}. Usually a Render cold start — wait a few seconds and retry.",
+            status_code=503,
         )
     raise AppError(
         code,
         f"Command backend request failed ({response.status_code}): {detail}",
-        status_code=502 if response.status_code >= 500 else 400,
+        status_code=400,
     )
+
+
+def _response_has_command_id(parsed: Any, text: str) -> bool:
+    """True if the body likely acknowledges a queued command (do not retry POST)."""
+    if isinstance(parsed, dict):
+        for key in ("command_id", "id"):
+            value = parsed.get(key)
+            if value is not None and str(value).strip():
+                return True
+        data = parsed.get("data")
+        if isinstance(data, dict):
+            for key in ("command_id", "id"):
+                value = data.get(key)
+                if value is not None and str(value).strip():
+                    return True
+    lowered = (text or "").lower()
+    return "command_id" in lowered and "cmd-" in lowered
+
+
+def _is_retryable_gateway_response(
+    method: str,
+    response: httpx.Response,
+    parsed: Any,
+    text: str,
+) -> bool:
+    if response.status_code not in _RETRY_STATUS:
+        return False
+    if method.upper() != "POST":
+        return True
+    # POST: only retry classic Bad Gateway / cold-start HTML with no command id.
+    return not _response_has_command_id(parsed, text)
 
 
 class CommandBackendProxy:
@@ -383,16 +437,23 @@ class CommandBackendProxy:
                     exc,
                 )
             else:
-                # Retry GET on gateway blips. Never retry POST on HTTP errors
-                # (response received → command may already exist).
-                can_retry_status = (
-                    response.status_code in _RETRY_STATUS
-                    and attempt < _MAX_ATTEMPTS - 1
-                    and method.upper() != "POST"
-                )
-                if can_retry_status:
+                # Peek body once for POST gateway-blip detection (Render cold start).
+                text_preview = response.text
+                try:
+                    parsed_preview: Any = (
+                        response.json() if text_preview else None
+                    )
+                except ValueError:
+                    parsed_preview = None
+
+                if (
+                    attempt < _MAX_ATTEMPTS - 1
+                    and _is_retryable_gateway_response(
+                        method, response, parsed_preview, text_preview
+                    )
+                ):
                     logger.warning(
-                        "Command backend HTTP %s on %s %s — retrying",
+                        "Command backend HTTP %s on %s %s — retrying (cold start/blip)",
                         response.status_code,
                         method,
                         url,
@@ -410,8 +471,8 @@ class CommandBackendProxy:
         raise AppError(
             "COMMAND_DELIVERY_FAILED",
             f"Could not reach command backend after {_MAX_ATTEMPTS} attempts: "
-            f"{last_error}",
-            status_code=502,
+            f"{last_error}. If Render is waking from sleep, wait ~30s and retry.",
+            status_code=503,
         ) from last_error
 
     def send_command(

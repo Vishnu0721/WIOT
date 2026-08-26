@@ -25,8 +25,10 @@
 - Portal HTTP client: GET coalescing, request timeouts, 401 clears the session
 - Command path (Render): browser → portal API (JWT + admin role) → Render with
   server-side `WIOT_COMMAND_BACKEND_TOKEN`; never put the admin token in `VITE_*`
-- Command backend proxy: shared httpx client, connect retries, no POST double-queue
-  on timeout, clear 401 token errors; history sorted newest-first
+- Command backend proxy: shared httpx client, connect retries, POST retries only on
+  gateway blips without a `command_id` (Render cold start), warm-up on API start
+- Vite proxy returns JSON `API_UNAVAILABLE` instead of opaque Bad Gateway when :8000 is down
+- Portal `ApiClient` auto-retries GET on 502/503/network blips
 - `useAsyncResource` keeps last good data on background refresh failures (poll blips)
 
 ## Stable run order
