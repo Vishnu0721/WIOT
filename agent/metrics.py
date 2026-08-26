@@ -140,7 +140,11 @@ async def get_remote_desktop_connections() -> dict:
     def _query():
         try:
             output = subprocess.check_output(
-                ["query", "user"], stderr=subprocess.STDOUT, text=True, timeout=5
+                ["query", "user"], stderr=subprocess.STDOUT, text=True, timeout=5,
+                # query.exe is a console program. Without this, a packaged
+                # (--windowed) agent flashes a console window on screen every
+                # single collection cycle — once a minute, forever.
+                creationflags=config.SUBPROCESS_NO_WINDOW,
             )
             return [line.strip() for line in output.splitlines()[1:] if line.strip()]
         except subprocess.CalledProcessError:

@@ -1,4 +1,4 @@
-"""Validation policy for remote commands received via the webhook.
+"""Validation policy for every remote command the agent runs.
 
 This module is the single choke point every remote command must pass
 through before anything touches the OS. It is intentionally allowlist-first:
@@ -159,8 +159,17 @@ def _validate_execute_shell(payload: dict) -> GuardrailResult:
     if not isinstance(args, list) or not all(isinstance(a, str) for a in args):
         return GuardrailResult(False, "'args' must be a list of strings")
 
+    # An EMPTY allowed_args means this target takes no arguments at all. It
+    # must not be read as "anything goes": guarding the membership test with
+    # `if spec["allowed_args"]` skipped it entirely for every target defined
+    # so far, which let a caller append arbitrary flags to each allowlisted
+    # diagnostic — the opposite of what an allowlist is for.
+    permitted = spec["allowed_args"]
+    if args and not permitted:
+        return GuardrailResult(False, f"'{target}' does not accept arguments")
+
     for arg in args:
-        if spec["allowed_args"] and arg not in spec["allowed_args"]:
+        if arg not in permitted:
             return GuardrailResult(False, f"Argument '{arg}' is not permitted for '{target}'")
         danger = _dangerous_match(arg)
         if danger:
@@ -193,7 +202,7 @@ def _validate_start_process(payload: dict) -> GuardrailResult:
 def _agent_pids() -> set[int]:
     """This process and its ancestors.
 
-    A webhook command must never be able to suspend or kill the agent that is
+    A remote command must never be able to suspend or kill the agent that is
     serving it — that would sever the only channel left for fixing whatever
     went wrong.
     """

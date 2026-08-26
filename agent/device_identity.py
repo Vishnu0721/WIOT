@@ -112,11 +112,10 @@ def get_platform_display() -> str:
     return " ".join(p for p in parts if p)
 
 
-def get_registration_payload(webhook_url: str = "") -> dict:
+def get_registration_payload() -> dict:
     return {
         "device_id": get_device_id(),
         "hostname": get_hostname(),
         "platform": get_platform(),
         "agent_version": AGENT_VERSION,
-        "webhook_url": webhook_url,
     }

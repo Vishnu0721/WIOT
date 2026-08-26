@@ -5,17 +5,23 @@ owns the database driver, the connection string, and all persistence.
 """
 
 import logging
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from backend import command_watcher, database, ws_manager
-from backend.routes import agent_ws, commands, devices, telemetry
+from backend import command_watcher, database
+from backend.routes import commands, devices, telemetry
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("wiot.backend")
 
-API_VERSION = "1.0.0"
+API_VERSION = "1.1.0"
+
+# Surfaced by /api/health so a deployment can be identified at a glance.
+# A partial or stale deploy is otherwise invisible until a request fails:
+# this is what turned a half-updated Render service into an opaque HTTP 500.
+FEATURES = ("command-polling", "command-recovery")
 
 
 @asynccontextmanager
@@ -38,14 +44,14 @@ async def lifespan(app: FastAPI):
                 "in backend/.env."
             )
 
-    # The watcher starts regardless of whether MongoDB answered just now: it
-    # has its own reconnect loop, so a database that comes up a minute later
+    # Starts regardless of whether MongoDB answered just now: the sweep
+    # survives its own failures, so a database that comes up a minute later
     # is picked up without restarting the API.
     await command_watcher.watcher.start()
 
     yield
 
-    # Stop the watcher before closing the driver, or its in-flight query
+    # Stop the sweeper before closing the driver, or its in-flight query
     # fails against a connection that has already gone away.
     await command_watcher.watcher.stop()
     database.close()
@@ -56,22 +62,22 @@ app = FastAPI(title="wIoT Backend", version=API_VERSION, lifespan=lifespan)
 app.include_router(devices.router)
 app.include_router(telemetry.router)
 app.include_router(commands.router)
-app.include_router(agent_ws.router)
 
 
 @app.get("/api/health", tags=["health"])
 async def health():
     """Unauthenticated liveness probe, including database reachability.
 
-    Reports the watcher and the number of connected agents too — between
-    them they answer "can a command actually be delivered right now?", which
-    is the question an operator has when one is stuck pending.
+    Reports the recovery sweeper too, and the deployment's identity, so a
+    stale or partial deploy is visible here rather than showing up later as
+    an unexplained error on some other endpoint.
     """
     db_ok = await database.ping()
     return {
         "status": "ok",
         "version": API_VERSION,
         "database": "connected" if db_ok else "unavailable",
-        "command_watcher": command_watcher.watcher.stats(),
-        "connected_agents": len(ws_manager.manager.connected_devices()),
+        "features": list(FEATURES),
+        "public_base_url": os.getenv("PUBLIC_BASE_URL", "") or None,
+        "command_recovery": command_watcher.watcher.stats(),
     }

@@ -44,7 +44,6 @@ async def enroll_device(request: EnrollmentRequest, http_request: Request):
         hostname=request.hostname,
         platform=request.platform,
         agent_version=request.agent_version,
-        webhook_url=request.webhook_url,
     )
     try:
         device, token, is_new = await telemetry_service.enroll_device(registration)
@@ -75,7 +74,7 @@ async def register_device(
     registration: DeviceRegistration,
     device: dict = Depends(require_device),
 ):
-    """Refresh an enrolled device's metadata (hostname, webhook URL, ...).
+    """Refresh an enrolled device's metadata (hostname, platform, version).
 
     Authenticated with the device's own token; a device may only update its
     own record.

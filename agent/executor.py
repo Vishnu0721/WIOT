@@ -1,77 +1,27 @@
-"""FastAPI-based webhook listener that lets the backend push remote commands
-to this device. Runs on its own thread (its own asyncio event loop + uvicorn
-server) so the Qt GUI thread is never blocked.
+"""The safe command executor.
 
-Two independent checks gate every command:
-  1. Device targeting — a payload carrying a device_id that isn't ours is
-     refused, so a command meant for Device A cannot run on Device B.
-  2. Guardrails — the command, its arguments, and its target must all be
-     explicitly allowlisted before anything touches the OS.
+Everything here runs only on a `normalized` dict that guardrails.validate()
+has already approved, and is reached only through
+command_handler.handle_command(). That is the whole security model: one
+validated entry point, one executor, no other way to reach the operating
+system.
 
-Rejections are logged and never executed.
+Extracted from the old local webhook listener when remote delivery moved to
+polling. The listener is gone; this half of it is the part that mattered.
 """
 
-import asyncio
 import platform
-import re
 import subprocess
-import threading
 import time
-from urllib.parse import urlparse
 
 import psutil
-import uvicorn
-from fastapi import FastAPI, Header, Request
-from fastapi.responses import JSONResponse
 
-import command_handler
 import config
 import guardrails
 import process_monitor
-from device_identity import get_device_id
 from logger import get_logger
 
 logger = get_logger()
-
-
-# A bare hostname, IPv4 literal, or bracketed IPv6 literal. urlparse happily
-# returns a "hostname" containing spaces, which then reaches the server and
-# fails at bind time with an opaque getaddrinfo error — so validate here.
-_HOST_RE = re.compile(r"^(?:[A-Za-z0-9](?:[A-Za-z0-9\-]*[A-Za-z0-9])?)(?:\.[A-Za-z0-9\-]+)*$")
-
-
-def parse_webhook_url(url: str) -> tuple[str, int]:
-    """Extract (host, port) from a URL like http://localhost:5000.
-
-    Raises ValueError with a human-readable reason for anything the server
-    could not actually bind to.
-    """
-    raw = (url or "").strip()
-    if not raw:
-        raise ValueError("URL cannot be empty")
-    if any(ch.isspace() for ch in raw):
-        raise ValueError("URL must not contain spaces")
-
-    candidate = raw if "://" in raw else f"http://{raw}"
-    parsed = urlparse(candidate)
-
-    if parsed.scheme not in ("http", "https"):
-        raise ValueError(f"scheme must be http or https, got '{parsed.scheme}'")
-
-    try:
-        port = parsed.port
-    except ValueError as e:
-        raise ValueError(str(e)) from e
-
-    host = parsed.hostname
-    if not host:
-        raise ValueError("URL must include a host, e.g. http://localhost:5000")
-
-    # IPv6 literals arrive from urlparse already stripped of their brackets.
-    if ":" not in host and not _HOST_RE.match(host):
-        raise ValueError(f"'{host}' is not a valid host name")
-
-    return host, port or (443 if parsed.scheme == "https" else 80)
 
 
 def _priority_value(level: str):
@@ -206,7 +156,8 @@ def _rdp_reset(is_windows: bool) -> tuple[bool, str]:
         argv_stop = ["systemctl", "restart", "xrdp"]
         argv_start = None
 
-    result = subprocess.run(argv_stop, capture_output=True, timeout=60, text=True)
+    result = subprocess.run(argv_stop, capture_output=True, timeout=60, text=True,
+                            creationflags=config.SUBPROCESS_NO_WINDOW)
     if result.returncode != 0:
         detail = (result.stderr or result.stdout or "").strip()[:400]
         return False, f"Could not stop the remote desktop service: {detail or 'access denied'}"
@@ -214,7 +165,8 @@ def _rdp_reset(is_windows: bool) -> tuple[bool, str]:
     if argv_start is None:
         return True, "Remote desktop service restarted"
 
-    result = subprocess.run(argv_start, capture_output=True, timeout=60, text=True)
+    result = subprocess.run(argv_start, capture_output=True, timeout=60, text=True,
+                            creationflags=config.SUBPROCESS_NO_WINDOW)
     if result.returncode != 0:
         detail = (result.stderr or result.stdout or "").strip()[:400]
         # Worse than a no-op: RDP is now down. Say so loudly.
@@ -234,20 +186,26 @@ def execute_normalized(normalized: dict) -> tuple[bool, str]:
     try:
         if command == "restart":
             argv = ["shutdown", "/r", "/t", "5"] if is_windows else ["shutdown", "-r", "+1"]
-            subprocess.Popen(argv)
+            subprocess.Popen(argv, creationflags=config.SUBPROCESS_NO_WINDOW)
             return True, "Restart scheduled"
 
         if command == "shutdown":
             argv = ["shutdown", "/s", "/t", "5"] if is_windows else ["shutdown", "-h", "+1"]
-            subprocess.Popen(argv)
+            subprocess.Popen(argv, creationflags=config.SUBPROCESS_NO_WINDOW)
             return True, "Shutdown scheduled"
 
         if command == "execute_shell":
-            result = subprocess.run(normalized["argv"], capture_output=True, timeout=15, text=True)
+            result = subprocess.run(normalized["argv"], capture_output=True, timeout=15,
+                                    text=True, creationflags=config.SUBPROCESS_NO_WINDOW)
             output = (result.stdout or result.stderr or "").strip()
             return result.returncode == 0, output[:2000]
 
         if command == "start_process":
+            # The one subprocess deliberately started WITHOUT
+            # SUBPROCESS_NO_WINDOW: this command exists to launch an
+            # application for the person at the machine, so its window is the
+            # point. Everywhere else the agent works silently in the
+            # background and a console flash is a defect.
             subprocess.Popen([normalized["executable"], *normalized.get("args", [])])
             return True, f"Started {normalized['executable']}"
 
@@ -271,7 +229,7 @@ def execute_normalized(normalized: dict) -> tuple[bool, str]:
 
         if command == "ota_update":
             # Deliberately does not download-and-run the package. Fetching a
-            # remote binary and executing it on webhook command is a remote
+            # remote binary and executing it on remote command is a remote
             # code execution path; the request is validated and staged for an
             # operator-driven installer instead.
             return True, (
@@ -293,111 +251,3 @@ def execute_normalized(normalized: dict) -> tuple[bool, str]:
         return False, "Access denied terminating target process"
     except OSError as e:
         return False, f"OS error: {e}"
-
-
-class WebhookServer:
-    def __init__(self, on_event=None):
-        self._thread: threading.Thread | None = None
-        self._loop: asyncio.AbstractEventLoop | None = None
-        self._server: uvicorn.Server | None = None
-        self.host = "localhost"
-        self.port = 5000
-        self.last_error = ""
-        self.on_event = on_event  # callback(event_type: str, command: str)
-
-    @property
-    def is_running(self) -> bool:
-        return bool(self._thread and self._thread.is_alive())
-
-    def start(self, url: str) -> None:
-        if self.is_running:
-            self.stop()
-        self.host, self.port = parse_webhook_url(url)
-        self.last_error = ""
-        self._thread = threading.Thread(target=self._run, name="wiot-webhook", daemon=True)
-        self._thread.start()
-
-    def stop(self) -> None:
-        if self._server:
-            self._server.should_exit = True
-        if self._thread:
-            self._thread.join(timeout=5)
-        self._thread = None
-
-    # -- internals --
-
-    def _build_app(self) -> FastAPI:
-        app = FastAPI(title="wIoT OS-Level Agent Webhook")
-
-        @app.get("/health")
-        async def health():
-            return {"status": "ok", "device_id": get_device_id()}
-
-        @app.post("/command")
-        async def receive_command(request: Request, x_auth_token: str | None = Header(default=None)):
-            expected_token = config.WEBHOOK_AUTH_TOKEN
-            if expected_token and x_auth_token != expected_token:
-                logger.log("WARNING", "Command rejected", "Missing or invalid auth token")
-                return JSONResponse(status_code=401, content={"error": "unauthorized"})
-
-            try:
-                payload = await request.json()
-            except ValueError:
-                logger.log("WARNING", "Command rejected", "Request body was not valid JSON")
-                return JSONResponse(status_code=400, content={"error": "invalid JSON body"})
-
-            # Everything past this point is the shared command path, which
-            # the WebSocket channel uses too. Targeting, guardrails and
-            # execution live there and only there.
-            outcome = await command_handler.handle_command(payload, self.on_event)
-            if outcome.status_code != 200:
-                body = {"error": outcome.message}
-                body.update(outcome.extra)
-                return JSONResponse(status_code=outcome.status_code, content=body)
-            return outcome.as_dict()
-
-        return app
-
-    def _run(self) -> None:
-        self._loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(self._loop)
-        try:
-            # Building the app and the uvicorn config must be inside the
-            # try: in a frozen build a missing dependency raises here, and
-            # anything raised outside it kills this thread with no trace.
-            app = self._build_app()
-            uv_config = uvicorn.Config(
-                app,
-                host=self.host,
-                port=self.port,
-                log_level="warning",
-                loop="asyncio",
-                # uvicorn's default logging config names its formatter by
-                # dotted path, which dictConfig cannot resolve inside a
-                # PyInstaller bundle ("Unable to configure formatter
-                # 'default'"). The agent logs through its own logger, so
-                # opting out is both a fix and less noise.
-                log_config=None,
-            )
-            self._server = uvicorn.Server(uv_config)
-
-            if not config.WEBHOOK_AUTH_TOKEN:
-                logger.log(
-                    "WARNING",
-                    "Webhook started",
-                    "No WEBHOOK_AUTH_TOKEN set in .env — endpoint is unauthenticated",
-                )
-            logger.log("INFO", f"Webhook listener started on http://{self.host}:{self.port}")
-            self._loop.run_until_complete(self._server.serve())
-        except OSError as e:
-            self.last_error = str(e)
-            logger.log("ERROR", "Webhook failed to start", f"{self.host}:{self.port}: {e}")
-        except BaseException as e:  # noqa: BLE001
-            # This runs on a worker thread with no console in a packaged
-            # build, so an unhandled error here would vanish without trace
-            # (a missing dependency in a frozen build looks exactly like the
-            # listener silently never starting). Record it instead.
-            self.last_error = f"{type(e).__name__}: {e}"
-            logger.log("ERROR", "Webhook listener crashed", self.last_error)
-        finally:
-            self._loop.close()

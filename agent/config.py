@@ -7,6 +7,7 @@ string or database credential is ever loaded, stored, or bundled here.
 
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -17,6 +18,18 @@ import secure_store
 from device_identity import DATA_DIR
 
 IS_FROZEN = getattr(sys, "frozen", False)
+
+# Every subprocess the agent starts must pass this in `creationflags`.
+#
+# The packaged agent is built --windowed, so it owns no console. Starting a
+# console program (query.exe, net.exe, shutdown.exe, ipconfig …) therefore
+# makes Windows allocate a brand new console window for it, which flashes on
+# screen and steals focus. Once per remote command would be tolerable; the
+# RDP-sessions metric runs `query user` on EVERY collection cycle, so without
+# this the user gets a window blinking at them once a minute forever.
+#
+# Zero on POSIX, where the flag does not exist and none of this applies.
+SUBPROCESS_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 # When packaged with PyInstaller the agent lives next to its .env, so the
 # directory of the executable is the configuration root. In a source checkout
@@ -53,7 +66,6 @@ load_dotenv(BASE_DIR / ".env")
 ENV_SERVER_URL = os.getenv("WIOT_SERVER_URL", "http://localhost:8000")
 # Optional escape hatch for a pre-provisioned token; normally unset.
 ENV_DEVICE_TOKEN = os.getenv("DEVICE_TOKEN", "")
-WEBHOOK_AUTH_TOKEN = os.getenv("WEBHOOK_AUTH_TOKEN", "")
 PING_TARGET_HOST = os.getenv("PING_TARGET_HOST", "8.8.8.8")
 
 DEFAULT_TOP_PROCESSES_LIMIT = 10
@@ -75,7 +87,6 @@ DEFAULT_CONFIG = {
     # day. Existing installs keep whatever is already in config.json.
     "collection_interval": 60,
     "server_url": ENV_SERVER_URL,
-    "webhook_url": "http://localhost:5000",
     "top_processes_limit": DEFAULT_TOP_PROCESSES_LIMIT,
     "applications_limit": DEFAULT_APPLICATIONS_LIMIT,
     # The deployed agent is meant to run unattended: opening it starts
@@ -187,7 +198,6 @@ __all__ = [
     "DEFAULT_CONFIG",
     "IS_FROZEN",
     "PING_TARGET_HOST",
-    "WEBHOOK_AUTH_TOKEN",
     "get_device_token",
     "get_top_processes_limit",
     "load_config",

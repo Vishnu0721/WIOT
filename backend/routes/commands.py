@@ -1,209 +1,213 @@
-"""Command dispatch.
+"""The whole command lifecycle: send, collect, acknowledge.
 
-Two ways in, one way out.
+    POST /api/send-command    a portal queues a command      (admin token)
+    GET  /api/get-command     a device collects its next one (device token)
+    POST /api/command-ack     a device reports what happened (device token)
 
-* `POST /api/commands/{device_id}` sends a command now and waits for the
-  agent's answer. Useful when the caller wants a synchronous result.
-* `POST /api/commands` queues a document into wiot.portal_commands. The
-  watcher picks it up and delivers it whenever the device is reachable —
-  which is what the Unified Web Platform uses, and what lets a command
-  survive a device being offline at the moment it was issued.
+One collection, `portal_commands`, holds the entire record of a command from
+creation to outcome. There is no separate ack collection and no dispatch
+queue: the document *is* the queue, and the ack is written back into it.
 
-Delivery itself prefers the device's persistent WebSocket channel and falls
-back to its local webhook. The channel works from anywhere; the webhook only
-works when the backend can route to the device, which is generally only true
-on the same network.
+Delivery is by polling because a device behind NAT has no address this
+backend could dial. `http://localhost:5000` on a hosted backend means the
+backend's own container, never the user's PC — so the agent asks for work
+rather than waiting to be told.
+
+Device identity always comes from the authenticated token, never from the
+request body. A device cannot collect or acknowledge another device's
+commands by naming a different id.
 """
 
-import asyncio
+import logging
 
-import httpx
 from fastapi import APIRouter, Depends, HTTPException, status
 
-from backend import command_watcher, database, ws_manager
-from backend.auth import require_admin
-from backend.models import CommandIn, QueuedCommandIn
+from backend import database
+from backend.auth import require_admin, require_device
+from backend.models import CommandAckIn, SendCommandIn
 from backend.services import telemetry_service
 
-router = APIRouter(prefix="/api/commands", tags=["commands"])
+router = APIRouter(tags=["commands"])
+logger = logging.getLogger("wiot.backend")
 
-FORWARD_TIMEOUT = 20.0
+STATUS_PENDING = "pending"
+STATUS_DISPATCHED = "dispatched"
+STATUS_COMPLETED = "completed"
+STATUS_FAILED = "failed"
+
+# The only states an agent may report, and only from `dispatched`.
+TERMINAL_STATUSES = (STATUS_COMPLETED, STATUS_FAILED)
+
+# Envelope fields owned by this backend. Anything else on the document is
+# an argument for the command (name, pid, target, threshold …) and is handed
+# to the agent untouched.
+_ENVELOPE = {"_id", "device_id", "command", "status", "ack",
+             "created_at", "dispatched_at", "completed_at", "attempts"}
 
 
-@router.post("")
-async def queue_command(
-    command: QueuedCommandIn,
+@router.post("/api/send-command")
+async def send_command(
+    request: SendCommandIn,
     _admin: str = Depends(require_admin),
 ):
     """Queue a command for a device.
 
-    Returns as soon as the document is stored. Delivery is the watcher's
-    job, so a device that is asleep, rebooting or on a train simply receives
-    the command when it comes back — the request does not fail because the
-    device happens to be offline right now.
+    Returns as soon as the document is stored. A device that is asleep or
+    offline collects the command when it comes back, so this does not fail
+    merely because the machine is unreachable right now.
     """
-    document = command.model_dump()
-    document.setdefault("id", telemetry_service.new_command_id())
-    document["status"] = command_watcher.STATUS_PENDING
-    document["createdAt"] = telemetry_service.utcnow()
+    payload = request.model_dump()
+    device_id = payload.pop("device_id")
+    command = payload.pop("command")
+
+    device = await telemetry_service.get_device(device_id)
+    if device is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
+                            detail=f"Unknown device '{device_id}'")
+
+    document = {
+        "_id": telemetry_service.new_command_id(),
+        "device_id": device_id,
+        "command": command,
+        "status": STATUS_PENDING,
+        "ack": None,
+        "created_at": telemetry_service.utcnow(),
+    }
+    # Arguments the sender supplied ride along beside the envelope.
+    document.update({k: v for k, v in payload.items() if k not in _ENVELOPE})
 
     try:
         await database.portal_commands().insert_one(dict(document))
     except Exception as e:  # noqa: BLE001
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                            detail=f"Database unavailable: {e}") from e
+
+    logger.info("Command %s queued for %s (%s)", document["_id"], device_id, command)
+    return {"status": "success", "command_id": document["_id"],
+            "device_id": device_id, "command": command,
+            "command_status": STATUS_PENDING}
+
+
+@router.get("/api/get-command")
+async def get_command(device: dict = Depends(require_device)):
+    """Collect this device's oldest pending command.
+
+    The claim is a single `find_one_and_update` conditional on the document
+    still being `pending`. That is what makes simultaneous polls safe: the
+    update is the arbitration point, so exactly one caller can ever win a
+    given command however many race for it.
+
+    Returns {"command": null} when there is nothing to do — the common case,
+    twenty times a minute per device, so it is deliberately cheap.
+    """
+    device_id = device.get("device_id")
+
+    try:
+        claimed = await database.portal_commands().find_one_and_update(
+            {"device_id": device_id, "status": STATUS_PENDING},
+            {"$set": {"status": STATUS_DISPATCHED,
+                      "dispatched_at": telemetry_service.utcnow()},
+             "$inc": {"attempts": 1}},
+            # Oldest first: a queue that reordered itself under load would
+            # make "why did that run before this?" unanswerable.
+            sort=[("created_at", 1)],
+            return_document=True,
+        )
+    except Exception as e:  # noqa: BLE001 - a DB blip must not look like "no work"
+        logger.warning("get-command failed for %s: %s", device_id, e)
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                            detail=f"Database unavailable: {e}") from e
+
+    if claimed is None:
+        return {"command": None}
+
+    logger.info("Command %s dispatched to %s (%s)",
+                claimed["_id"], device_id, claimed.get("command"))
+
+    response = {"command_id": claimed["_id"], "command": claimed.get("command")}
+    # Command arguments, if the sender supplied any.
+    for key, value in claimed.items():
+        if key not in _ENVELOPE:
+            response[key] = value.isoformat() if hasattr(value, "isoformat") else value
+    return response
+
+
+@router.post("/api/command-ack")
+async def command_ack(
+    ack: CommandAckIn,
+    device: dict = Depends(require_device),
+):
+    """Record the outcome of a command this device was dispatched.
+
+    Three things are verified before anything is written, and all three
+    matter: the command exists, it belongs to *this* device, and it is
+    currently `dispatched`. Without the second, any enrolled device could
+    close out another's commands; without the third, a device could
+    acknowledge work it was never given, or resolve the same command twice.
+
+    All three are expressed as the update's filter, so they are checked
+    atomically — an invalid transition cannot be written even under a race.
+    """
+    device_id = device.get("device_id")
+
+    if ack.status not in TERMINAL_STATUSES:
         raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=f"Database unavailable: {e}",
-        ) from e
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"status must be one of {', '.join(TERMINAL_STATUSES)}")
 
-    # Dispatch without waiting out a poll interval. The watcher would find
-    # it anyway; this just removes the latency for commands issued here.
-    command_watcher.watcher.notify()
+    record = ack.ack.model_dump()
+    record["received_at"] = telemetry_service.utcnow()
 
-    return {
-        "status": "success",
-        "message": "Command queued",
-        "id": document["id"],
-        "deviceId": document["deviceId"],
-        "command_status": command_watcher.STATUS_PENDING,
-        "device_connected": ws_manager.manager.is_connected(document["deviceId"]),
-    }
+    stamp = "completed_at" if ack.status == STATUS_COMPLETED else "failed_at"
+
+    try:
+        updated = await database.portal_commands().find_one_and_update(
+            {"_id": ack.command_id, "device_id": device_id, "status": STATUS_DISPATCHED},
+            {"$set": {"status": ack.status, "ack": record,
+                      stamp: telemetry_service.utcnow()}},
+            return_document=True,
+        )
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                            detail=f"Database unavailable: {e}") from e
+
+    if updated is None:
+        # Distinguish "not yours / not there" from "wrong state", without
+        # revealing anything about a command belonging to another device.
+        existing = await database.portal_commands().find_one(
+            {"_id": ack.command_id, "device_id": device_id}, {"status": 1})
+        if existing is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
+                                detail=f"No command '{ack.command_id}' for this device")
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(f"Command '{ack.command_id}' is '{existing.get('status')}', not "
+                    f"'{STATUS_DISPATCHED}'; only a dispatched command can be acknowledged"))
+
+    logger.info("Command %s acknowledged %s by %s", ack.command_id, ack.status, device_id)
+    return {"status": "success", "command_id": ack.command_id,
+            "command_status": ack.status}
 
 
-@router.get("/{device_id}/queue")
-async def list_queued(device_id: str, _admin: str = Depends(require_admin)):
-    """The command queue for one device, newest first."""
+@router.get("/api/commands/{device_id}", tags=["commands"])
+async def command_history(device_id: str, _admin: str = Depends(require_admin)):
+    """One device's command history, newest first — the portal's read side."""
     try:
         cursor = database.portal_commands().find(
-            {"deviceId": device_id}, {"_id": 0}
-        ).sort("createdAt", -1).limit(50)
+            {"device_id": device_id}).sort("created_at", -1).limit(50)
         items = [_serialise(doc) async for doc in cursor]
     except Exception as e:  # noqa: BLE001
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=f"Database unavailable: {e}",
-        ) from e
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                            detail=f"Database unavailable: {e}") from e
     return {"status": "success", "count": len(items), "commands": items}
 
 
-@router.post("/{device_id}")
-async def send_command(
-    device_id: str,
-    command: CommandIn,
-    _admin: str = Depends(require_admin),
-):
-    """Send a command to one device and wait for its result.
-
-    Admin-authenticated: commands are issued by the platform, not by devices,
-    so a device's own token must not be able to drive other machines.
-    """
-    try:
-        device = await telemetry_service.get_device(device_id)
-    except Exception as e:  # noqa: BLE001
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=f"Database unavailable: {e}",
-        ) from e
-
-    if device is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Unknown device '{device_id}'",
-        )
-
-    # Stamp the target ID so the agent can verify the command is for it.
-    payload = command.model_dump()
-    payload["device_id"] = device_id
-
-    connection = ws_manager.manager.get(device_id)
-    if connection is not None:
-        return await _send_over_channel(device_id, connection, payload)
-    return await _send_over_webhook(device_id, device, payload)
-
-
-async def _send_over_channel(device_id: str, connection, payload: dict) -> dict:
-    """Preferred path: down the connection the agent already holds open."""
-    command_id = telemetry_service.new_command_id()
-    try:
-        result = await connection.send_command(command_id, payload)
-    except asyncio.TimeoutError as e:
-        await telemetry_service.record_command(device_id, payload, False, "agent timed out")
-        raise HTTPException(
-            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
-            detail=f"Agent '{device_id}' did not report a result in time",
-        ) from e
-    except Exception as e:  # noqa: BLE001 - connection died mid-command
-        await telemetry_service.record_command(device_id, payload, False, str(e))
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Command channel to '{device_id}' failed: {e}",
-        ) from e
-
-    delivered = bool(result.get("success"))
-    await telemetry_service.record_command(device_id, payload, delivered,
-                                           str(result.get("message", ""))[:1000])
-    return {
-        "status": "success" if delivered else "error",
-        "device_id": device_id,
-        "transport": "channel",
-        "agent_response": {
-            "success": delivered,
-            "message": result.get("message", ""),
-            "device_id": result.get("device_id", device_id),
-        },
-    }
-
-
-async def _send_over_webhook(device_id: str, device: dict, payload: dict) -> dict:
-    """Fallback: the agent's own local listener.
-
-    Only reachable when the backend can route to the device — same LAN, a
-    VPN, or an explicitly forwarded port. Kept because it is the direct path
-    when it does work, and because it is what an on-premises deployment with
-    both tiers inside the network already relies on.
-    """
-    webhook_url = (device.get("webhook_url") or "").rstrip("/")
-    if not webhook_url:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=(f"Device '{device_id}' is not connected to the command channel "
-                    f"and has no webhook URL registered"),
-        )
-
-    target = f"{webhook_url}/command"
-    try:
-        async with httpx.AsyncClient(timeout=FORWARD_TIMEOUT) as client:
-            response = await client.post(target, json=payload)
-    except httpx.HTTPError as e:
-        await telemetry_service.record_command(device_id, payload, False, str(e))
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Could not reach agent at {target}: {e}",
-        ) from e
-
-    try:
-        body = response.json()
-    except ValueError:
-        body = {"raw": response.text[:500]}
-
-    delivered = response.status_code < 400
-    await telemetry_service.record_command(device_id, payload, delivered, str(body)[:1000])
-
-    if not delivered:
-        # Surface the agent's own rejection (e.g. guardrails 403) verbatim.
-        raise HTTPException(status_code=response.status_code, detail=body)
-
-    return {"status": "success", "device_id": device_id,
-            "transport": "webhook", "agent_response": body}
-
-
 def _serialise(document: dict) -> dict:
-    """Make a command document JSON-safe without renaming any of its fields."""
+    """JSON-safe, without renaming any field."""
     out = {}
     for key, value in document.items():
         out[key] = value.isoformat() if hasattr(value, "isoformat") else value
-    result = out.get("result")
-    if isinstance(result, dict):
-        out["result"] = {
-            k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in result.items()
-        }
+    if isinstance(out.get("ack"), dict):
+        out["ack"] = {k: (v.isoformat() if hasattr(v, "isoformat") else v)
+                      for k, v in out["ack"].items()}
     return out

@@ -26,50 +26,44 @@ someone wants manual control.
 ## Architecture
 
 ```
-                              telemetry  (agent ─► backend, HTTPS)
-   PC 1 ──┐                 ┌─────────────────────────────────────┐
-   PC 2 ──┤                 │                                     ▼
-   PC 3 ──┼──►  FastAPI  ──►│  MongoDB Atlas    wiot.telemetry
-   PC N ──┘     (owns all   │                   wiot.devices
-                 DB creds)  │                   wiot.portal_commands
-                            └─────────────────────────────────────┘
-                              commands  (backend ─► agent, WebSocket)
+   PC 1 ──┐   telemetry ──►
+   PC 2 ──┤                  FastAPI  ──►  MongoDB Atlas
+   PC 3 ──┼── poll ────────►  (owns all      wiot.telemetry
+   PC N ──┘   every 3s        DB creds)      wiot.devices
+                                             wiot.portal_commands
 ```
+
+**Both directions are connections the agent opens.** A device behind NAT has
+no address a hosted backend could dial, so telemetry is pushed up and commands
+are *pulled down*: the agent asks every few seconds whether anything is
+waiting for it. Nothing needs to be reachable except the backend.
 
 The agent **never** connects to MongoDB. It has no database driver in its
 dependency closure and no connection string in its source, its `.env`, or the
 packaged `.exe` — all verified by tests.
 
-Telemetry flows up; commands flow down. Both directions use connections the
-**agent** opens, because a device behind NAT or a corporate firewall has no
-address the backend could dial.
-
 ### Command flow
 
 ```
-Unified Web Platform
-   │  insert { id, deviceId, type, status: "pending", requestedBy, createdAt, note }
+Web Portal
+   │  POST /api/commands
    ▼
-wiot.portal_commands
-   │  change stream (or 1s polling fallback)
-   ▼
-FastAPI command watcher
-   │  atomic claim: pending ─► dispatching     (one dispatcher wins; no duplicates)
-   ▼
-ws_manager  ──► the device's open WebSocket ──► Agent
-                                                  │
-                                       command_handler.handle_command()
-                                                  │
-                                        guardrails.validate()
-                                                  │
-                                        execute_normalized()
-                                                  │
-   wiot.portal_commands  ◄── status: completed | failed, result ◄──┘
+FastAPI  ─►  wiot.portal_commands   { status: "pending" }
+                     ▲   │
+                     │   │  GET /api/agent/commands/poll   (every 3s, Bearer device token)
+                     │   │  atomic claim: pending ─► dispatching
+                     │   ▼
+                     │  Agent
+                     │   │  command_handler.handle_command()
+                     │   │       └─ guardrails.validate() ─► execute_normalized()
+                     │   ▼
+                     └── POST /api/agent/commands/{id}/result
+                         status: completed | failed
 ```
 
-If the device is offline the command simply stays `pending`; it is delivered
-when that agent reconnects. Nothing is lost and nothing is marked failed
-merely because a laptop was shut.
+If the device is offline the command simply stays `pending` and is collected
+on its next poll. Nothing is lost and nothing is marked failed merely because
+a laptop was shut.
 
 ### Agent internals
 
@@ -87,20 +81,20 @@ wIoT Agent
    │
    ├── Collector              metrics + per-process CPU/memory
    │
-   ├── Webhook                guarded remote commands, inbound on the LAN
+   ├── Webhook                guarded remote commands, inbound on the LAN only
    │
-   └── Command Channel        persistent outbound WebSocket, works anywhere
-          │                   (auto-reconnect, exponential backoff)
+   └── Command Poller         asks the backend for work every 3s
+          │                   (backoff on failure, works from anywhere)
           │
           ├──────────────► command_handler ──► guardrails ──► execute
           ▼
       FastAPI  ──►  MongoDB Atlas
 ```
 
-The webhook and the command channel are two transports into **one** handler.
-Whichever a command arrives on, it passes the same device-targeting check,
-the same guardrails allowlist and the same executor — there is deliberately
-no second execution path.
+The webhook and the poller are two transports into **one** handler. Whichever
+a command arrives on, it passes the same device-targeting check, the same
+guardrails allowlist and the same executor — there is deliberately no second
+execution path.
 
 **SQLite is local storage; MongoDB Atlas is central storage.** A sample is
 written to SQLite *before* any upload is attempted, and marked `uploaded = 1`
@@ -135,7 +129,7 @@ WIOT_os_agent/
 │   ├── metrics.py            psutil / ping3 collectors
 │   ├── metric_catalog.py     which metrics exist on this platform
 │   ├── webhook.py            local FastAPI command listener + executor
-│   ├── command_channel.py    persistent outbound WebSocket to the backend
+│   ├── command_poller.py     polls the backend for commands every 3s
 │   ├── command_handler.py    the one path every command takes
 │   ├── guardrails.py         command allowlist and validation
 │   ├── autostart.py          start at logon (task / Run key / .desktop)
@@ -148,12 +142,11 @@ WIOT_os_agent/
 ├── backend/
 │   ├── main.py               FastAPI app + /api/health + lifespan
 │   ├── database.py           the ONLY MongoDB connection
-│   ├── command_watcher.py    continuous watch over wiot.portal_commands
-│   ├── ws_manager.py         live agent connections + result routing
+│   ├── command_watcher.py    recovery for abandoned command claims
 │   ├── models.py             pydantic request/response models
 │   ├── auth.py               per-device token auth + admin auth
-│   ├── routes/               devices.py, telemetry.py, commands.py, agent_ws.py
-│   ├── services/             telemetry_service.py
+│   ├── routes/               devices.py, telemetry.py, commands.py, agent_commands.py
+│   ├── services/             telemetry_service.py, dispatch.py
 │   └── .env                  MONGODB_URI, ADMIN_TOKEN
 │
 ├── requirements.txt
@@ -249,16 +242,40 @@ A device's token authorises only that device: the authenticated identity must
 match the `device_id` in the request body, so one machine cannot write
 telemetry as another.
 
+### Sending the agent to another machine
+
+**Do not copy the project folder.** It contains `backend/.env`, which holds
+the MongoDB URI and the `ADMIN_TOKEN`; a device needs neither, and anyone
+holding them has full database access and can issue commands to every machine
+in the fleet. Build a bundle instead:
+
+```bash
+python package_agent.py --server-url https://wiot.example.com
+```
+
+That produces `dist/wIoT Agent/` containing the executable and a `.env` with
+one setting, then reads every shipped byte back and refuses to finish if a
+connection string or admin token is anywhere inside. Add `--zip` for an
+archive. Send that folder and nothing else.
+
+`--server-url` must be reachable **from the machine the agent runs on**, so
+`localhost` is refused unless you pass `--allow-localhost`. A bundle built
+with `localhost` looks for a backend on whatever PC it is installed on, which
+is the usual reason a remote install fails enrollment with HTTP 404.
+
+For agents outside your network the backend needs a public address — a
+tunnel (Cloudflare Tunnel, ngrok) or a hosted deployment. Only the backend
+talks to MongoDB, so only *its* address needs to be on the Atlas Network
+Access list; the devices never do.
+
 ## EXE Creation
 
 ```bash
-pyinstaller --noconfirm --windowed --clean --name "wIoT Agent" --paths agent --collect-submodules uvicorn --collect-submodules websockets --hidden-import PySide6.QtNetwork agent/main.py
+pyinstaller --noconfirm --windowed --clean --name "wIoT Agent" --paths agent --collect-submodules uvicorn --hidden-import PySide6.QtNetwork agent/main.py
 ```
 
 - `--collect-submodules uvicorn` — uvicorn imports its loop/protocol backends
   dynamically, which PyInstaller cannot see.
-- `--collect-submodules websockets` — same problem for the command channel's
-  client; without it the agent packages cleanly and then never connects.
 - `--hidden-import PySide6.QtNetwork` — used by the single-instance guard.
 
 Ship the executable with a `.env` beside it:
@@ -293,11 +310,11 @@ to `%LOCALAPPDATA%\wIoT\` when it is not.
 | `MONGODB_URI` | Atlas connection string |
 | `DATABASE_NAME` | database name |
 | `ADMIN_TOKEN` | lists devices, revokes/disables them, sends commands, reads telemetry |
+| `PUBLIC_BASE_URL` | this backend's public address, e.g. `https://wiot.example.com`. Set it on any deployed backend: it is what makes each device advertise a reachable `webhook_url` instead of its own `localhost` |
 | `PORTAL_COMMANDS_COLLECTION` | command queue, default `portal_commands` |
-| `COMMAND_POLL_INTERVAL` | polling fallback interval in seconds, default `1.0` |
-| `COMMAND_SWEEP_INTERVAL` | backstop sweep in seconds, default `15.0` |
-| `COMMAND_CLAIM_TIMEOUT` | seconds before a stalled claim returns to `pending`, default `180` |
-| `COMMAND_WATCH_RECONNECT_DELAY` | seconds between watch reconnects, default `5.0` |
+| `COMMAND_CLAIM_TIMEOUT` | seconds before an unanswered claim returns to `pending`, default `180` |
+| `COMMAND_SWEEP_INTERVAL` | how often recovery looks, in seconds, default `30` |
+| `COMMAND_MAX_ATTEMPTS` | hand-outs before a command is failed outright, default `5` |
 
 ## API
 
@@ -312,11 +329,11 @@ to `%LOCALAPPDATA%\wIoT\` when it is not.
 | POST | `/api/devices/{id}/reactivate` | admin | restore a device |
 | POST | `/api/telemetry` | device | ingest one sample |
 | GET | `/api/telemetry/{id}` | admin | recent telemetry |
-| POST | `/api/commands/{id}` | admin | send a command now, wait for the result |
+| POST | `/api/commands/{id}` | admin | queue a command using the agent's vocabulary |
 | POST | `/api/commands` | admin | queue a command into `wiot.portal_commands` |
 | GET | `/api/commands/{id}/queue` | admin | that device's command queue |
-| WS | `/api/agent/ws` | device | the agent's persistent command channel |
-| GET | `/api/agent/connections` | admin | which devices are reachable now |
+| GET | `/api/agent/commands/poll` | device | claim this device's next command |
+| POST | `/api/agent/commands/{id}/result` | device | report a command's outcome |
 
 ## Telemetry Flow and Offline Storage
 
@@ -555,6 +572,40 @@ Responses are `200` with `{"success": bool, "message": "...", "device_id": "..."
 `403` when guardrails reject the command, `409` when the payload is addressed
 to a different device, and `401` when the auth token is wrong.
 
+### The webhook relay — use this once the backend is deployed
+
+A device's own listener is bound to `localhost:5000`. That address means "this
+machine" **to whoever resolves it**, so a backend running anywhere else — on
+Render, on a VPS, on another PC — cannot reach it. Posting there is the usual
+reason command delivery works locally and then stops the day you deploy.
+
+The backend therefore exposes the same endpoint itself, and relays over the
+connection the agent already holds open:
+
+```
+POST https://<your-backend>/api/devices/<device_id>/command
+Authorization: Bearer <ADMIN_TOKEN>
+Content-Type: application/json
+
+{"command": "execute_shell", "target": "ipconfig"}
+```
+
+Identical request body, identical response body, identical status codes as the
+agent's local listener — only the host changes. Set `PUBLIC_BASE_URL` in
+`backend/.env` and every device's registry entry advertises this URL as its
+`webhook_url` automatically, so a caller that reads `webhook_url` and posts to
+`{webhook_url}/command` works with no change at all. The device's own address
+is preserved alongside it as `local_webhook_url`.
+
+Two deliberate differences from the local listener:
+
+* **Admin authentication is mandatory.** The agent's own listener sits on a
+  loopback interface; this one is on the public internet, where an
+  unauthenticated command endpoint would let anyone drive any enrolled machine.
+* **An offline device returns `409` immediately** rather than hanging, and the
+  message tells you to queue into `portal_commands` instead — which is the
+  right answer when the machine may be off for hours.
+
 Send commands either directly to the agent, or through the backend so the
 platform picks the right machine:
 
@@ -640,33 +691,145 @@ curl http://localhost:8000/api/health   # includes command_watcher mode and stat
 A command sitting at `pending` with the device absent from
 `/api/agent/connections` is not stuck — it is waiting for that device.
 
-### Allowed commands
+## Allowed Commands
 
-| Command | Payload | Effect |
+**Eleven commands, and nothing else.** Anything not on this list is refused
+before it reaches the operating system, with
+`Command '<name>' is not in the allowed command list`. The allowlist lives in
+`agent/guardrails.py` (`ALLOWED_COMMANDS`) and is enforced identically
+whichever way a command arrives — queued in `portal_commands`, pushed down
+the WebSocket channel, or POSTed straight to the local webhook.
+
+| Command | Required | Optional | Effect |
+|---|---|---|---|
+| `restart` | — | — | Reboots the machine (Windows `+5s`, Linux `+1min`) |
+| `shutdown` | — | — | Powers the machine off (same delays) |
+| `rdp_reset` | — | — | Restarts the remote-desktop service. **Needs admin** |
+| `execute_shell` | `target` | `args` | Runs one allowlisted diagnostic |
+| `start_process` | `executable` | `args` | Launches an allowlisted executable |
+| `stop_process` | `pid` **or** `name` | `force` | Terminates, or kills when `force: true` |
+| `suspend_process` | `pid` **or** `name` | — | Freezes it — frees CPU, keeps state |
+| `resume_process` | `pid` **or** `name` | — | Unfreezes it |
+| `set_process_priority` | `pid` **or** `name`, `priority` | — | `idle`, `low`, `normal`, `high` |
+| `free_cpu` | — | `threshold`, `limit`, `action` | Acts on the busiest processes |
+| `ota_update` | `version`, `url`, `sha256` | — | Validates and stages an update |
+
+Every command also accepts `device_id` (webhook) / `deviceId` (queue). An
+agent refuses anything addressed to a different machine — `409` on the
+webhook; in the queue the document is simply left `pending` for whichever
+device it belongs to.
+
+### `execute_shell` — the four permitted diagnostics
+
+`target` is a symbolic name, never a command line. The same four names work
+on both platforms, so one command serves a mixed fleet:
+
+| `target` | Windows | Linux |
 |---|---|---|
-| `restart` | — | Schedules a reboot (5s / +1min) |
-| `shutdown` | — | Schedules a shutdown |
-| `execute_shell` | `target`, `args` | Runs one allowlisted diagnostic |
-| `start_process` | `executable`, `args` | Launches an allowlisted executable |
-| `stop_process` | `pid` or `name`, `force` | Terminates (or kills) a process |
-| `suspend_process` | `pid` or `name` | Freezes a process — frees CPU, keeps state |
-| `resume_process` | `pid` or `name` | Unfreezes it |
-| `set_process_priority` | `pid`/`name`, `priority` | `idle` \| `low` \| `normal` \| `high` |
-| `free_cpu` | `threshold`, `limit`, `action` | Acts on the busiest processes |
-| `ota_update` | `version`, `url`, `sha256` | Validates and stages an update |
-| `rdp_reset` | — | Restarts the remote-desktop service (needs admin) |
+| `ipconfig` | `ipconfig` | `ip addr` |
+| `systeminfo` | `systeminfo` | `uname -a` |
+| `tasklist` | `tasklist` | `ps -eo pid,comm,%cpu,%mem` |
+| `disk_usage` | `wmic logicaldisk get size,freespace,caption` | `df -h` |
 
-A queued document's `type` is the command name. A few aliases are accepted
-(`reboot` → `restart`, `kill_process` → `stop_process`, `run_command` →
-`execute_shell`); anything else is passed through unchanged and rejected by
-the guardrails allowlist, so the alias table cannot reach a command that is
-not already permitted.
+None of the four accept arguments, so any `args` you pass are refused. There
+is no `cmd`, `powershell`, `bash`, `del`, `format` or `curl` target, and no
+way to add one from a command — the map is code, not configuration. Execution
+always uses an argv list with `shell=False`, so metacharacters in an argument
+can never start a second command. Output is truncated to 2000 characters and
+the call times out after 15 seconds.
 
-`rdp_reset` restarts `TermService` on Windows or `xrdp` on Linux with a fixed
-argv and no caller-supplied arguments. It disconnects any live RDP session —
-that is what it is for — and it needs administrator rights. The agent runs
-unelevated by default, so an unelevated agent reports the refusal rather than
-silently doing nothing.
+### `start_process` — the permitted executables
+
+Matched on basename, case-insensitively:
+
+| Windows | Linux |
+|---|---|
+| `notepad.exe`, `calc.exe` | `gedit`, `xterm`, `gnome-calculator` |
+
+Deliberately a short, harmless list. Widen it for your environment by editing
+`ALLOWED_PROCESS_EXECUTABLES` in `agent/guardrails.py` — vet anything you add,
+because this is a remote-launch capability.
+
+### Processes that can never be touched
+
+`stop_process`, `suspend_process`, `resume_process` and `set_process_priority`
+all refuse these, whether named directly or matched by `pid`:
+
+| Windows | Linux |
+|---|---|
+| `system`, `system idle process`, `registry`, `memcompression`, `csrss.exe`, `wininit.exe`, `winlogon.exe`, `smss.exe`, `services.exe`, `lsass.exe`, `explorer.exe`, `svchost.exe`, `dwm.exe`, `fontdrvhost.exe`, `spoolsv.exe` | `systemd`, `init`, `kthreadd`, `kernel`, `dbus-daemon`, `dbus`, `systemd-journald`, `systemd-logind`, `systemd-udevd`, `udevd`, `sshd`, `getty`, `login`, `polkitd`, `cron`, `crond`, `rsyslogd` |
+
+**The agent also refuses to act on itself** — its own PID and its ancestors,
+so a command can never sever the channel that is serving it. A `pid` whose
+process cannot be inspected is refused rather than guessed at, and a `pid`
+that no longer exists returns `No process with pid N`.
+
+The Python interpreter is deliberately *not* protected: blanket-protecting it
+would block managing a runaway Python job, which is one of the main reasons
+these commands exist. The agent is protected precisely, by PID.
+
+### `free_cpu` — bounded on every axis
+
+The agent picks the targets, not the caller, so each knob has a hard limit:
+
+| Field | Default | Rule |
+|---|---|---|
+| `threshold` | `20.0` | CPU percent; **must be ≥ 5.0** so a sweep cannot target everything |
+| `limit` | `3` | Positive integer, **silently clamped to 5** |
+| `action` | `deprioritize` | `deprioritize` \| `suspend` \| `terminate` |
+
+Protected processes and the agent itself are excluded from the sweep, and CPU
+is measured across an interval rather than sampled once — a one-off reading
+reports zero for everything.
+
+> **`action: "terminate"` chooses its own targets and kills whatever is
+> busiest, including unsaved work.** It is bounded but destructive by request.
+> `deprioritize` is the default because it is reversible.
+
+### `ota_update` — validated, never executed
+
+Every one of these must hold: `version` matches `N.N.N`, `url` is **HTTPS**,
+its host is in `ALLOWED_OTA_HOSTS`, and `sha256` is a 64-character hex digest.
+
+`ALLOWED_OTA_HOSTS` is **empty by default**, so every OTA request is refused
+until an operator opts a host in. Even then the agent validates and *stages*
+the request — it deliberately does not download and run the package, because
+fetching a remote binary and executing it on command is a remote-code-execution
+path. Installation stays operator-driven.
+
+### `rdp_reset`
+
+Restarts `TermService` on Windows (`net stop` / `net start`) or `xrdp` on
+Linux, with a fixed argv and **no caller-supplied arguments** — there is
+nothing here for a command author to steer.
+
+It disconnects any live RDP session; that is what it is for. It needs
+administrator rights, and the agent runs unelevated by default, so on a
+normal install it reports `Access is denied` rather than silently doing
+nothing. To make it work, run the agent elevated — noting that this grants
+admin to *everything* the agent does, not just this command.
+
+### Command `type` aliases
+
+A queued document's `type` is the command name. A few alternatives are
+accepted for convenience:
+
+| `type` | runs |
+|---|---|
+| `reboot`, `restart_device` | `restart` |
+| `shutdown_device` | `shutdown` |
+| `kill_process`, `terminate_process` | `stop_process` |
+| `run_command`, `shell` | `execute_shell` |
+
+Anything else passes through unchanged and is rejected by the allowlist, so
+the alias table can never reach a command that is not already permitted.
+
+### Argument screening
+
+Even an allowlisted argument is scanned, and refused if it contains shell
+metacharacters (`;` `&` `|` `` ` `` `$`), redirection (`<` `>`), path
+traversal (`..`), `rm -rf`, `format <drive>:`, `del /s|/f`, or a shell fork
+bomb. This is defence in depth — argv execution already makes these inert.
 
 ### Killing a process
 
@@ -795,6 +958,9 @@ is mutual TLS or signed device attestation, not a shared code.
 
 | Symptom | Cause / fix |
 |---|---|
+| `Enrollment failed (HTTP 404)` | something is answering at `WIOT_SERVER_URL` but it is not this backend — usually a different app on that port, or a URL still set to `localhost` on a machine that is not running the backend. Open `<server_url>/api/health` to see what is really there |
+| `Cannot reach backend … connection refused` | nothing is listening at all — the backend is not running, or a firewall is blocking it |
+| Enrollment 503 `Database unavailable` | the backend is up but Atlas refused it — add the **backend's** public IP to Atlas Network Access |
 | Status shows **Error** after a fresh install | the server refused enrollment — check the URL, or whether an admin revoked this device |
 | Status shows **Offline** | backend unreachable; telemetry is buffering in SQLite and will upload on recovery |
 | Status shows **Error** | token rejected or revoked; ask an admin to reactivate the device |

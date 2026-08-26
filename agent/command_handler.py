@@ -1,9 +1,9 @@
 """The single path every remote command takes before touching the OS.
 
-Both transports — the local webhook (HTTP) and the persistent command
-channel (WebSocket) — call `handle_command()`. There is deliberately only
-one implementation: a second execution path would be a second place for
-guardrails to be forgotten.
+Commands arrive one way — the poller collects them from the backend — and
+this is the only thing that runs them. Keeping it a single implementation is
+the point: a second execution path would be a second place for guardrails to
+be forgotten.
 
     payload ─▶ device targeting ─▶ guardrails.validate() ─▶ execute ─▶ log
 """
@@ -66,7 +66,7 @@ async def handle_command(payload, on_event=None) -> CommandOutcome:
         return CommandOutcome(False, result.reason, 403, our_id)
 
     # Execution is blocking work; keep it off the event loop.
-    from webhook import execute_normalized
+    from executor import execute_normalized
 
     success, message = await asyncio.to_thread(execute_normalized, result.normalized)
     if success:
@@ -76,13 +76,52 @@ async def handle_command(payload, on_event=None) -> CommandOutcome:
     return CommandOutcome(success, message, 200, our_id)
 
 
+# --- translating a queued command document into a command payload --------
+
+# A few alternative spellings a sender might use for a command. Anything not
+# listed passes through unchanged and is rejected by the guardrails allowlist,
+# so this table can never reach a command that is not already permitted.
+_TYPE_ALIASES = {
+    "reboot": "restart",
+    "restart_device": "restart",
+    "shutdown_device": "shutdown",
+    "kill_process": "stop_process",
+    "terminate_process": "stop_process",
+    "run_command": "execute_shell",
+    "shell": "execute_shell",
+}
+
+# Fields describing the request rather than the action. They are carried as
+# provenance, not forwarded as command arguments.
+_ENVELOPE_KEYS = {"command_id", "command", "status", "ack"}
+
+
+def payload_from_response(response: dict) -> dict:
+    """Turn a GET /api/get-command response into a handle_command() payload.
+
+    The response is {"command_id": ..., "command": ...} plus any arguments
+    the sender supplied. Arguments pass through untouched; the identifier
+    becomes `command_ref`, which is what lets this machine's own activity log
+    say which command it was running.
+    """
+    name = str(response.get("command", "")).strip().lower()
+    payload: dict = {"command": _TYPE_ALIASES.get(name, name)}
+
+    for key, value in response.items():
+        if key not in _ENVELOPE_KEYS:
+            payload[key] = value
+
+    payload["command_ref"] = {"id": str(response.get("command_id") or "")}
+    return payload
+
+
 def _provenance(payload: dict) -> str:
     """Who asked for this and why, for the device's own activity log.
 
-    A command dispatched from the platform carries `command_ref`, built from
-    the fields the platform owns. Surfacing `requestedBy` and `note` here is
-    the point of carrying them end-to-end: someone reading this machine's log
-    can see why its RDP service was reset without going to another system.
+    A collected command carries `command_ref` with its id, so this machine's
+    own log records which command it was running. `requestedBy` and `note`
+    are included when the sender supplied them, so someone reading the log
+    can see who asked and why without going to another system.
     """
     ref = payload.get("command_ref")
     if not isinstance(ref, dict):

@@ -43,6 +43,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import config
 from logger import get_logger
 
 logger = get_logger()
@@ -61,9 +62,9 @@ BACKGROUND_FLAG = "--background"
 # while the user is still sitting down.
 LOGON_DELAY = "0000:30"
 
-# Windows hides the console window of a helper process; without this a
-# packaged build flashes a black box on screen every time it calls schtasks.
-_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+# Shared with every other subprocess the agent starts; see the note on
+# config.SUBPROCESS_NO_WINDOW for why this matters in a --windowed build.
+_NO_WINDOW = config.SUBPROCESS_NO_WINDOW
 
 
 def is_supported() -> bool:

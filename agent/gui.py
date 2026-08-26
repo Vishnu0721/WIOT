@@ -1,8 +1,7 @@
 """PySide6 UI for the wIoT OS Agent — deliberately minimal.
 
-One pane: metric toggles, collection interval, webhook URL, an output log and
-Start/Stop. Everything an end user needs for day-to-day operation and nothing
-else.
+One pane: metric toggles, collection interval, an output log and Start/Stop.
+Everything an end user needs for day-to-day operation and nothing else.
 
 Configuration that is touched once (server URL, startup behaviour) and
 identity details live behind the tray menu, so the window itself stays small.
@@ -45,7 +44,6 @@ import icons
 import metric_catalog
 import secure_store
 import telemetry_client
-import webhook
 from logger import get_logger
 
 # --- Palette ---------------------------------------------------------------
@@ -410,15 +408,6 @@ class MainWindow(QMainWindow):
 
         layout.addSpacing(6)
 
-        # -- webhook --
-        layout.addWidget(self._section("Webhook URL"))
-        self.edit_webhook_url = QLineEdit(self.cfg["webhook_url"])
-        self.edit_webhook_url.setPlaceholderText("http://localhost:5000")
-        self.edit_webhook_url.editingFinished.connect(self._on_save_webhook)
-        layout.addWidget(self.edit_webhook_url)
-
-        layout.addSpacing(6)
-
         # -- output --
         header = QHBoxLayout()
         header.addWidget(self._section("Output"))
@@ -581,7 +570,7 @@ class MainWindow(QMainWindow):
             self.logger.log("INFO", "Running in background", "GUI closed to system tray")
             self.tray.showMessage(
                 "wIoT Agent",
-                "Still running in the background. Telemetry and webhook remain active.",
+                "Still running in the background. Telemetry and command polling remain active.",
                 QSystemTrayIcon.Information,
                 4000,
             )
@@ -603,8 +592,8 @@ class MainWindow(QMainWindow):
         """Run one blocking runtime transition without freezing the window.
 
         Both start and stop join background threads — the collector can be
-        mid-scan, the webhook has a uvicorn server to wind down, the command
-        channel a socket to close, and enrollment a network round trip. Doing
+        mid-scan, the command poller may be waiting on a request, and
+        enrollment a network round trip. Doing
         that on the GUI thread stops the window painting, which Windows shows
         as a greyed-out "Not Responding" pane: the application looks like it
         has hung when it is simply working.
@@ -677,25 +666,6 @@ class MainWindow(QMainWindow):
         self.cfg["collection_interval"] = value
         self.runtime.apply_config(self.cfg)
         self.logger.log("INFO", f"Collection interval set to {value} seconds")
-
-    def _on_save_webhook(self) -> None:
-        url = self.edit_webhook_url.text().strip()
-        if url == self.cfg["webhook_url"]:
-            return
-        try:
-            webhook.parse_webhook_url(url)
-        except ValueError as e:
-            self.logger.log("ERROR", "Invalid webhook URL", f"{url}: {e}")
-            self.edit_webhook_url.setText(self.cfg["webhook_url"])
-            return
-
-        self.cfg["webhook_url"] = url
-        self.runtime.apply_config(self.cfg)
-        if self.runtime.is_running:
-            # The listener belongs to the agent, not this window: only rebind
-            # when the agent is actually running.
-            self.runtime.start_webhook(url)
-        self.logger.log("INFO", "Webhook URL saved", url)
 
     # -- state synchronisation --
 

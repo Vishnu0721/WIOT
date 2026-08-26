@@ -48,13 +48,13 @@ def is_enrolled() -> bool:
     return not config.validate_device_token(config.get_device_token())
 
 
-async def enroll(server_url: str, webhook_url: str = "") -> EnrollmentResult:
+async def enroll(server_url: str) -> EnrollmentResult:
     """Obtain this device's own token from the backend.
 
     Sends only the identity this device generated for itself plus
     descriptive metadata — there is no code or shared secret to present.
     """
-    payload = device_identity.get_registration_payload(webhook_url)
+    payload = device_identity.get_registration_payload()
 
     url = f"{server_url.rstrip('/')}/api/devices/enroll"
     logger.log("INFO", "Enrolling device", device_identity.get_device_id())
@@ -78,8 +78,23 @@ async def enroll(server_url: str, webhook_url: str = "") -> EnrollmentResult:
         return EnrollmentResult(False, "Enrollment rate limited by the server; will retry later")
     if response.status_code == 422:
         return EnrollmentResult(False, f"Enrollment rejected: {_detail(response)}", permanent=True)
+    if response.status_code == 404:
+        # Something answered, but it has no enrollment endpoint — so the URL
+        # points at the wrong service, not at a broken one. Almost always
+        # either a different app on that port, or a WIOT_SERVER_URL still set
+        # to localhost on a machine that is not running the backend. Say the
+        # URL out loud: without it there is nothing to go on.
+        return EnrollmentResult(
+            False,
+            f"No wIoT backend at {url} — something answered but has no enrollment "
+            f"endpoint. Check WIOT_SERVER_URL in .env points at the backend "
+            f"(open {server_url.rstrip('/')}/api/health in a browser to confirm).",
+        )
     if response.status_code >= 400:
-        return EnrollmentResult(False, f"Enrollment failed (HTTP {response.status_code}): {_detail(response)}")
+        return EnrollmentResult(
+            False,
+            f"Enrollment failed (HTTP {response.status_code}) at {url}: {_detail(response)}",
+        )
 
     try:
         body = response.json()

@@ -142,10 +142,10 @@ class TelemetryClient:
             return str(body.get("detail") or body.get("message") or body)[:200]
         return str(body)[:200]
 
-    async def register(self, webhook_url: str = "") -> TelemetryResult:
+    async def register(self) -> TelemetryResult:
         """Register this device. The backend treats repeat calls as updates."""
         return await self._post(
-            "/api/devices/register", device_identity.get_registration_payload(webhook_url)
+            "/api/devices/register", device_identity.get_registration_payload()
         )
 
     async def send_telemetry(self, payload: dict) -> TelemetryResult:

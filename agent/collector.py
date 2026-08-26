@@ -40,7 +40,6 @@ class TelemetryCollector:
 
         self._interval = 5
         self._enabled_metrics: dict = {}
-        self._webhook_url = ""
         self._registered = False
         self._last_failure = ""
         self.store = local_db.get_store()
@@ -75,15 +74,12 @@ class TelemetryCollector:
         enabled_metrics: dict | None = None,
         server_url: str | None = None,
         device_token: str | None = None,
-        webhook_url: str | None = None,
     ) -> None:
         with self._lock:
             if interval is not None:
                 self._interval = max(1, int(interval))
             if enabled_metrics is not None:
                 self._enabled_metrics = dict(enabled_metrics)
-            if webhook_url is not None:
-                self._webhook_url = webhook_url
             if server_url is not None or device_token is not None:
                 self.client.update(
                     server_url if server_url is not None else self.client.server_url,
@@ -92,10 +88,10 @@ class TelemetryCollector:
                 # New endpoint or credentials: re-register on the next tick.
                 self._registered = False
 
-    def start(self, interval: int, enabled_metrics: dict, webhook_url: str = "") -> None:
+    def start(self, interval: int, enabled_metrics: dict) -> None:
         if self.is_running:
             return
-        self.configure(interval=interval, enabled_metrics=enabled_metrics, webhook_url=webhook_url)
+        self.configure(interval=interval, enabled_metrics=enabled_metrics)
         self._thread = threading.Thread(target=self._run, name="wiot-collector", daemon=True)
         self._thread.start()
 
@@ -154,19 +150,18 @@ class TelemetryCollector:
             with self._lock:
                 interval = self._interval
                 enabled = dict(self._enabled_metrics)
-                webhook_url = self._webhook_url
                 registered = self._registered
 
             if not registered:
-                await self._register(webhook_url)
+                await self._register()
 
             await self._tick(enabled, stop_event)
             await self._interruptible_sleep(stop_event)
 
         logger.log("INFO", "Agent stopped", "Telemetry collection stopped")
 
-    async def _register(self, webhook_url: str) -> None:
-        result = await self.client.register(webhook_url)
+    async def _register(self) -> None:
+        result = await self.client.register()
         if result.ok:
             with self._lock:
                 self._registered = True

@@ -4,7 +4,7 @@ Run from the project root with:  python agent/main.py
 
 The agent is a background service with a window attached, not a window that
 happens to collect telemetry: closing the window hides it to the system tray
-while collection, the webhook listener and command execution carry on.
+while collection, command polling and command execution carry on.
 
 Two ways it starts:
 
@@ -49,7 +49,7 @@ def main() -> None:
     app.setOrganizationName("wIoT")
 
     # Another copy already running? Ask it to show its window and exit, so a
-    # device never ends up with two telemetry loops or two webhook servers.
+    # device never ends up with two telemetry loops or two polling loops.
     if SingleInstance.notify_existing():
         print("wIoT Agent is already running — raising the existing window.")
         return

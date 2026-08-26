@@ -1,7 +1,7 @@
 """Single-instance guard.
 
 A device must run exactly one agent, or it would upload duplicate telemetry
-and fight over the webhook port. Launching the application a second time
+and poll for the same commands twice. Launching the application a second time
 must therefore not start a second agent — it should raise the window of the
 instance that is already running.
 

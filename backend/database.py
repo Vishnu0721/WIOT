@@ -3,6 +3,7 @@ database connection string — the OS Agent reaches storage exclusively
 through this backend's HTTP API.
 """
 
+import logging
 import os
 from pathlib import Path
 
@@ -11,6 +12,8 @@ from motor.motor_asyncio import AsyncIOMotorClient
 
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
+
+logger = logging.getLogger("wiot.backend")
 
 MONGODB_URI = os.getenv("MONGODB_URI", "")
 DATABASE_NAME = os.getenv("DATABASE_NAME", "wiot")
@@ -94,6 +97,46 @@ async def ping() -> bool:
 ping.last_error = ""
 
 
+# Fields the current portal_commands schema actually uses. Any index built on
+# something else is a leftover from an earlier shape.
+_PORTAL_COMMAND_FIELDS = {"_id", "device_id", "status", "created_at", "dispatched_at"}
+
+
+async def _drop_stale_command_indexes() -> None:
+    """Remove indexes built for a field the schema no longer has.
+
+    Dropping a `create_index` call does not drop the index it created — that
+    lives in the database. The old schema carried its identifier in an `id`
+    field with a unique index on it. New documents have no `id`, so Mongo
+    reads every one of them as `id: null` and the unique index rejects the
+    second command ever queued, as a duplicate-key error that looks nothing
+    like a schema-migration problem.
+
+    So an upgrading deployment must actively clean up after itself. Only
+    indexes whose keys reference an unknown field are touched; `_id_` and
+    anything matching the current schema are left alone.
+    """
+    try:
+        existing = await portal_commands().index_information()
+    except Exception as e:  # noqa: BLE001 - a fresh database has no indexes yet
+        logger.debug("Could not read portal_commands indexes: %s", e)
+        return
+
+    for name, spec in existing.items():
+        if name == "_id_":
+            continue
+        fields = {field for field, _direction in spec.get("key", [])}
+        stale = fields - _PORTAL_COMMAND_FIELDS
+        if not stale:
+            continue
+        try:
+            await portal_commands().drop_index(name)
+            logger.warning("Dropped stale index %s on portal_commands (fields: %s)",
+                           name, ", ".join(sorted(stale)))
+        except Exception as e:  # noqa: BLE001 - never block startup on cleanup
+            logger.warning("Could not drop stale index %s: %s", name, e)
+
+
 async def ensure_indexes() -> None:
     """device_id is the fleet-wide primary key; a unique index is what makes
     registration idempotent even under concurrent registrations."""
@@ -102,12 +145,15 @@ async def ensure_indexes() -> None:
     await devices().create_index("token_hash", sparse=True)
     await telemetry().create_index([("device_id", 1), ("timestamp", -1)])
     await commands().create_index([("device_id", 1), ("created_at", -1)])
-    # The watcher's polling query is exactly this: pending commands, oldest
-    # first. Without the index it degrades into a collection scan on every
-    # poll, which at a one-second interval is the difference between a cheap
-    # background task and a permanent load on the cluster.
-    await portal_commands().create_index([("status", 1), ("createdAt", 1)])
-    await portal_commands().create_index([("deviceId", 1), ("status", 1)])
-    # `id` is the platform's own identifier, distinct from Mongo's _id.
-    # Unique+sparse so a re-submitted command cannot silently become two.
-    await portal_commands().create_index("id", unique=True, sparse=True)
+
+    # Before adding ours, clear out any index built for a schema we no longer
+    # write. See _drop_stale_command_indexes().
+    await _drop_stale_command_indexes()
+
+    await portal_commands().create_index([("status", 1), ("created_at", 1)])
+    # Exactly the get-command query: this device's pending commands, oldest
+    # first. Every agent runs it every 3s, so it must never scan.
+    await portal_commands().create_index(
+        [("device_id", 1), ("status", 1), ("created_at", 1)])
+    # The recovery sweep: dispatched claims older than the timeout.
+    await portal_commands().create_index([("status", 1), ("dispatched_at", 1)])

@@ -2,13 +2,13 @@
 
 The GUI observes and controls this object; it does not own it. Closing the
 main window destroys the widgets, not the runtime, so telemetry collection,
-the webhook listener, offline buffering and command execution all keep
+command polling, offline buffering and command execution all keep
 running. Reopening the window attaches a fresh view to the same runtime,
 which is why the reopened UI shows live state rather than a stale snapshot.
 
 Exactly one runtime exists per process (see `get_runtime`), and
 single_instance.py ensures exactly one process — together that guarantees a
-device never runs two telemetry loops or two webhook servers.
+device never runs two telemetry loops or two polling loops.
 """
 
 import asyncio
@@ -16,19 +16,18 @@ import threading
 from datetime import datetime
 
 import collector as collector_module
-import command_channel as channel_module
+import command_poller as poller_module
 import config
 import enrollment
 import local_db
 import process_monitor
-import webhook as webhook_module
 from logger import get_logger
 
 logger = get_logger()
 
 
 class AgentRuntime:
-    """Owns the collector and the webhook listener as one unit."""
+    """Owns the collector and the command poller as one unit."""
 
     def __init__(self) -> None:
         self._lock = threading.RLock()
@@ -55,12 +54,12 @@ class AgentRuntime:
             on_registered=self._on_registered,
             on_sample=self._on_sample,
         )
-        self.webhook = webhook_module.WebhookServer(on_event=self._on_webhook_event)
-        # The outbound half of command delivery: reaches this device even
-        # when nothing on the network can reach its webhook.
-        self.channel = channel_module.CommandChannel(
-            on_event=self._on_webhook_event,
-            on_state=self._on_channel_state,
+        # Remote command delivery. The agent asks the backend for work every
+        # few seconds, because nothing on the internet can open a connection
+        # to a PC behind NAT.
+        self.poller = poller_module.CommandPoller(
+            on_event=self._on_command_event,
+            on_state=self._on_poller_state,
         )
 
         # Latest observed state, so a newly opened window can render the
@@ -73,7 +72,7 @@ class AgentRuntime:
         self.last_command_at: str = ""
         self.started_at: datetime | None = None
         self.registered = False
-        self.channel_connected = False
+        self.poller_connected = False
 
         # GUI callbacks; replaced whenever a window attaches.
         self._observers: list = []
@@ -106,12 +105,8 @@ class AgentRuntime:
     def is_running(self) -> bool:
         return self.collector.is_running
 
-    @property
-    def webhook_running(self) -> bool:
-        return self.webhook.is_running and not self.webhook.last_error
-
     def start(self) -> bool:
-        """Start telemetry + webhook. Idempotent: a second call while running
+        """Start telemetry + command polling. Idempotent: a second call while running
         is a no-op, so opening the GUI twice cannot create a second loop.
 
         Enrollment runs first when this device has no token yet, on a worker
@@ -145,7 +140,6 @@ class AgentRuntime:
             enabled_metrics=cfg["enabled_metrics"],
             server_url=cfg["server_url"],
             device_token=token,
-            webhook_url=cfg["webhook_url"],
         )
         # Starting a worker can mean stopping a previous one first, which
         # joins its thread — so, like stop(), this stays outside the lock that
@@ -153,10 +147,8 @@ class AgentRuntime:
         self.collector.start(
             cfg["collection_interval"],
             cfg["enabled_metrics"],
-            cfg["webhook_url"],
         )
-        self.start_webhook(cfg["webhook_url"])
-        self.channel.start(cfg["server_url"])
+        self.poller.start(cfg["server_url"])
 
         with self._lock:
             self.started_at = datetime.now()
@@ -181,7 +173,7 @@ class AgentRuntime:
 
         def _worker():
             outcome["result"] = asyncio.run(
-                enrollment.enroll(self.cfg["server_url"], self.cfg["webhook_url"])
+                enrollment.enroll(self.cfg["server_url"])
             )
 
         thread = threading.Thread(target=_worker, name="wiot-enroll", daemon=True)
@@ -215,10 +207,10 @@ class AgentRuntime:
         self._emit("status", {"status": status})
 
     def stop(self) -> bool:
-        """Stop every background worker: collection loop, webhook listener,
-        and the retry/spool worker that lives inside the collector loop."""
+        """Stop every background worker: the collection loop, the command
+        poller, and the retry/spool worker inside the collector loop."""
         with self._lock:
-            already_idle = not self.is_running and not self.webhook.is_running
+            already_idle = not self.is_running and not self.poller.is_running
 
         # Teardown deliberately runs OUTSIDE the lock. Stopping a worker means
         # joining its thread, and that thread may be inside _emit() waiting to
@@ -228,13 +220,12 @@ class AgentRuntime:
         # finishes. It resolves only when the join times out, which is why
         # Stop used to sit there for the best part of ten seconds.
         self.collector.stop()
-        self.stop_webhook()
-        self.channel.stop()
+        self.poller.stop()
 
         with self._lock:
             self.started_at = None
             self.registered = False
-            self.channel_connected = False
+            self.poller_connected = False
 
         # A deliberate stop is the one and only thing that clears the
         # auto-resume intent — recorded even if the agent was already idle,
@@ -244,17 +235,9 @@ class AgentRuntime:
             return False
 
         self.set_status("stopped")
-        logger.log("INFO", "Agent stopped", "Telemetry, webhook and command channel stopped")
+        logger.log("INFO", "Agent stopped", "Telemetry collection and command polling stopped")
         self._emit("state", {"running": False})
         return True
-
-    def start_webhook(self, url: str) -> None:
-        self.webhook.start(url)
-
-    def stop_webhook(self) -> None:
-        if self.webhook.is_running:
-            self.webhook.stop()
-            logger.log("INFO", "Webhook listener stopped")
 
     def shutdown(self) -> None:
         """Final teardown on application exit.
@@ -265,9 +248,7 @@ class AgentRuntime:
         that intent.
         """
         self.collector.stop()
-        if self.webhook.is_running:
-            self.webhook.stop()
-        self.channel.stop()
+        self.poller.stop()
 
     # -- configuration passthrough --
 
@@ -282,23 +263,22 @@ class AgentRuntime:
                 enabled_metrics=cfg["enabled_metrics"],
                 server_url=cfg["server_url"],
                 device_token=config.get_device_token(),
-                webhook_url=cfg["webhook_url"],
             )
 
-        # The channel dials one fixed URL for the life of a connection, so
-        # pointing the agent at a different backend has to redial — which
-        # joins the old channel thread, so it must happen outside the lock
-        # (see stop()). Redialling on every settings save would drop a
-        # healthy connection for nothing, hence the server_url comparison.
-        if cfg["server_url"] != previous_server and self.channel.is_running:
-            self.channel.start(cfg["server_url"])
+        # The poller reads one fixed URL for the life of its worker, so
+        # pointing the agent at a different backend has to restart it — which
+        # joins the old thread, so it must happen outside the lock (see
+        # stop()). Restarting on every settings save would interrupt healthy
+        # polling for nothing, hence the server_url comparison.
+        if cfg["server_url"] != previous_server and self.poller.is_running:
+            self.poller.start(cfg["server_url"])
 
     def uptime_seconds(self) -> int:
         if self.started_at is None:
             return 0
         return int((datetime.now() - self.started_at).total_seconds())
 
-    # -- collector/webhook callbacks (background threads) --
+    # -- collector/poller callbacks (background threads) --
 
     def _on_sample(self, payload: dict) -> None:
         self.last_sample = payload
@@ -320,11 +300,11 @@ class AgentRuntime:
         self.registered = ok
         self._emit("registered", {"ok": ok, "message": message})
 
-    def _on_channel_state(self, connected: bool, detail: str) -> None:
-        self.channel_connected = connected
-        self._emit("channel", {"connected": connected, "detail": detail})
+    def _on_poller_state(self, connected: bool, detail: str) -> None:
+        self.poller_connected = connected
+        self._emit("poller", {"connected": connected, "detail": detail})
 
-    def _on_webhook_event(self, event_type: str, command: str) -> None:
+    def _on_command_event(self, event_type: str, command: str) -> None:
         if event_type == "command_received":
             self.last_command = command
             self.last_command_at = datetime.now().strftime("%H:%M:%S")
@@ -335,14 +315,13 @@ class AgentRuntime:
     def stats(self) -> dict:
         return {
             "running": self.is_running,
-            "webhook_running": self.webhook_running,
-            "queue_size": self.collector.queue_size,
+                        "queue_size": self.collector.queue_size,
             "uploads_ok": self.collector.uploads_ok,
             "uploads_failed": self.collector.uploads_failed,
             "success_rate": self.collector.success_rate,
             "uptime": self.uptime_seconds(),
             "cpu_count": process_monitor.cpu_count(),
-            "channel_connected": self.channel.is_connected,
+            "poller_connected": self.poller.is_connected,
             "should_auto_resume": local_db.should_auto_resume(),
         }
 

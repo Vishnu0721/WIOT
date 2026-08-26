@@ -47,7 +47,7 @@ if not _file_logger.handlers:
 
 class ActivityLogger:
     """Process-wide singleton. Thread-safe: log() may be called from the
-    collector thread, the webhook thread, or the GUI thread.
+    collector thread, the command poller thread, or the GUI thread.
     """
 
     _instance = None
