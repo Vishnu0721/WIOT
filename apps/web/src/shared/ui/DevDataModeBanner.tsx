@@ -65,8 +65,9 @@ export function DevDataModeBanner() {
         <div className="data-source-banner__text">
           <strong>Demo data (mock mode)</strong>
           <span>
-            Set <code>VITE_USE_API=true</code> in <code>apps/web/.env</code>,
-            restart Vite, and run the API with MongoDB for live devices.
+            Browser mock is on (<code>VITE_USE_API=false</code>). Remove that
+            flag or set <code>VITE_USE_API=true</code>, restart Vite, and run
+            the API with MongoDB for live agent devices.
           </span>
         </div>
       </div>
@@ -77,12 +78,14 @@ export function DevDataModeBanner() {
     return (
       <div className="data-source-banner" role="status">
         <div className="data-source-banner__text">
-          <strong>Demo devices (API memory mode)</strong>
+          <strong>No live fleet (API memory mode)</strong>
           <span>
-            The API has no Atlas URI. Set <code>MONGODB_URI</code> (repo root) or{' '}
+            Atlas is not configured, so the portal will not show agent devices.
+            Set <code>MONGODB_URI</code> (repo root) or{' '}
             <code>WIOT_MONGODB_URI</code> in <code>services/api/.env</code>, then
             restart the API until <code>/health</code> shows{' '}
-            <code>storage=mongo+memory</code>.
+            <code>storage=mongo+memory</code>. Optional offline demo fleet:{' '}
+            <code>WIOT_DEMO_FLEET=true</code>.
           </span>
         </div>
       </div>

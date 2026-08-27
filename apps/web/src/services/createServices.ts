@@ -13,7 +13,7 @@ import { MockCepService } from '@/services/mock/MockCepService'
 import { MockDeviceService } from '@/services/mock/MockDeviceService'
 import { MockUserService } from '@/services/mock/MockUserService'
 
-/** Composition root: mock by default; HTTP when VITE_USE_API=true. */
+/** Composition root: HTTP/API by default; mock only when VITE_USE_API=false. */
 export function createMockServices(): AppServices {
   const devices = new MockDeviceService()
   const alerts = new MockAlertService()

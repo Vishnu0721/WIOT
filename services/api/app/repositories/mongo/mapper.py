@@ -273,33 +273,69 @@ def _finite_float(raw: Any, default: float = 0.0) -> float:
 
 
 def map_doc_to_running_apps(doc: dict[str, Any]) -> list[RunningAppOut]:
+    """Map agent `running_applications` → portal rows.
+
+    Supports both shapes written to Atlas:
+    - list of process objects (pid + cpu/memory) — preferred
+    - `{ count, apps: ["name.exe", ...] }` name-only strings (legacy)
+
+    No hard cap — whatever the agent stored is what the portal returns.
+    Name-only rows use pid=0 (display only; process commands stay disabled).
+    """
     apps_block = doc.get("running_applications")
-    names: list[Any] = []
+    entries: list[Any] = []
     if isinstance(apps_block, dict):
         raw = apps_block.get("apps")
         if isinstance(raw, list):
-            names = raw
+            entries = raw
     elif isinstance(apps_block, list):
-        names = apps_block
+        entries = apps_block
 
     result: list[RunningAppOut] = []
-    for entry in names[:150]:
-        # Name-only strings have no pid — omit rather than fabricate (unsafe for stop/suspend).
-        if not isinstance(entry, dict):
+    for entry in entries:
+        if isinstance(entry, dict):
+            label = str(entry.get("name") or entry.get("process") or "").strip()
+            pid = _positive_pid(entry.get("pid"))
+            if not label or pid is None:
+                continue
+            cpu = _finite_float(
+                entry.get("cpuPercent")
+                if entry.get("cpuPercent") is not None
+                else entry.get("cpu_percent")
+            )
+            # Agent telemetry uses memory_rss_mb; older/portal shapes use memory_mb.
+            mem_raw = (
+                entry.get("memoryMb")
+                if entry.get("memoryMb") is not None
+                else entry.get("memory_mb")
+                if entry.get("memory_mb") is not None
+                else entry.get("memory_rss_mb")
+                if entry.get("memory_rss_mb") is not None
+                else entry.get("memoryRssMb")
+            )
+            mem = _finite_float(mem_raw)
+            result.append(
+                RunningAppOut(
+                    name=label,
+                    pid=pid,
+                    cpuPercent=round(cpu, 2),
+                    memoryMb=round(mem, 1),
+                )
+            )
             continue
-        label = str(entry.get("name") or entry.get("process") or "").strip()
-        pid = _positive_pid(entry.get("pid"))
-        if not label or pid is None:
+
+        # Legacy name-only strings — show them; never invent a real OS pid.
+        label = str(entry).strip()
+        if not label:
             continue
-        cpu = _finite_float(entry.get("cpuPercent") or entry.get("cpu_percent"))
-        mem = _finite_float(entry.get("memoryMb") or entry.get("memory_mb"))
         result.append(
             RunningAppOut(
                 name=label,
-                pid=pid,
-                cpuPercent=cpu,
-                memoryMb=mem,
+                pid=0,
+                cpuPercent=0.0,
+                memoryMb=0.0,
             )
         )
-    result.sort(key=lambda app: app.name.casefold())
+
+    result.sort(key=lambda app: (app.name.casefold(), app.pid))
     return result

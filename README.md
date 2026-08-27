@@ -20,7 +20,7 @@ Prefer **`127.0.0.1`** over `localhost` so the Vite proxy to the API works relia
 
 - Node.js 20+ and npm
 - Python 3.11+
-- MongoDB Atlas URI (for live agent devices). Without it the API serves **demo seed** devices (Build Server, Edge Gateway, …).
+- MongoDB Atlas URI (for live agent devices). Without it the device list stays **empty** (set `WIOT_DEMO_FLEET=true` only if you intentionally want offline demo devices).
 
 ---
 
@@ -171,30 +171,24 @@ Live fleet data comes from **Atlas**. Portal `POST /api/v1/telemetry/batch` is d
 
 | Symptom | Likely cause |
 |---------|----------------|
-| Demo devices after a fresh clone | `.env` files are gitignored — copy yours (see below) |
-| Demo devices (Build Server, …) | API in memory mode — set `MONGODB_URI`, restart API, confirm `storage=mongo+memory` |
+| Empty devices after clone | API missing Atlas URI — set `MONGODB_URI` / `WIOT_MONGODB_URI`, restart API, confirm `/health` → `storage=mongo+memory` |
+| Demo devices (Build Server, …) | Portal mock (`VITE_USE_API=false`) **or** API `WIOT_DEMO_FLEET=true` without Mongo |
 | Login / API fetch fails | API not on :8000, or open portal at `localhost` instead of `127.0.0.1` |
 | Commands fail | Missing `WIOT_COMMAND_BACKEND_TOKEN` in `services/api/.env`, or device not enrolled on Render |
 | Intermittent **Bad Gateway** | Render free tier waking up, or local API restarting (`uvicorn --reload`). Retry after a few seconds; portal now auto-retries GETs and command proxy retries cold-start 502s |
 | Realtime “unreachable” | Realtime not running — optional; portal still works over HTTP |
 
-### Fresh clone shows demo data
+### Fresh clone → live agent devices
 
-`.env` is not in git. After clone, a teammate must create local env files (or you share them securely):
+`.env` files with secrets are not in git. After clone:
 
-1. **Portal** `apps/web/.env`:
-   ```env
-   VITE_USE_API=true
-   VITE_API_BASE_URL=
-   VITE_REALTIME_ENABLED=true
-   VITE_REALTIME_URL=http://127.0.0.1:8010
-   ```
-2. **API** `services/api/.env` (or root `.env`): set `WIOT_MONGODB_URI` / `MONGODB_URI` to the same Atlas URI you use.
+1. **Portal** — `apps/web` already ships `.env.development` with `VITE_USE_API=true` (live API is the default). `npm run dev` also creates `.env` from `.env.example` if missing. Opt into browser mock only with `VITE_USE_API=false`.
+2. **API** — set `MONGODB_URI` (repo root `.env`) or `WIOT_MONGODB_URI` in `services/api/.env` to your Atlas URI.
 3. Optionally `WIOT_COMMAND_BACKEND_TOKEN` for Render commands.
-4. Start API first, confirm `http://127.0.0.1:8000/health` shows `"storage": "mongo+memory"` (not `"memory"`).
-5. Restart Vite after creating `apps/web/.env`.
+4. Start API first, confirm `http://127.0.0.1:8000/health` shows `"storage": "mongo+memory"`.
+5. Open the portal at `http://127.0.0.1:5173`.
 
-Without (1) the UI uses **mock** devices. Without (2) the API seeds **demo** devices even if `VITE_USE_API=true`.
+Without Atlas the Devices page stays empty (with a banner) — it will **not** invent Build Server / Edge Gateway unless you set `WIOT_DEMO_FLEET=true` or `VITE_USE_API=false`.
 
 ---
 

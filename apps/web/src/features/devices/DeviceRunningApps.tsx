@@ -29,6 +29,8 @@ function sortApps(apps: RunningApp[]): RunningApp[] {
  * Running-apps list with priority controls.
  * Stop / force / suspend / resume stay on Devices → ⋮ → Webhook (Free CPU)
  * and related command surfaces — not duplicated as four buttons per row.
+ *
+ * Only lists process rows the agent uploaded — never invents missing apps.
  */
 export function DeviceRunningApps({ device, apps }: DeviceRunningAppsProps) {
   const { hasRole } = useAuth()
@@ -88,6 +90,8 @@ export function DeviceRunningApps({ device, apps }: DeviceRunningAppsProps) {
   const liveError = friendlyCommandNote(error)
   const liveMessage = friendlyCommandNote(message)
   const priorityBusy = busyKey?.endsWith('-priority') ?? false
+  const uploadedCount = sortedApps.length
+  const isFiltered = Boolean(search.trim())
 
   return (
     <>
@@ -121,8 +125,9 @@ export function DeviceRunningApps({ device, apps }: DeviceRunningAppsProps) {
           />
         </label>
         <p className="apps-toolbar__meta">
-          {filteredApps.length} of {sortedApps.length} apps
-          {search.trim() ? ' (filtered)' : ''}
+          {isFiltered
+            ? `${filteredApps.length} of ${uploadedCount}`
+            : `${uploadedCount} apps`}
         </p>
       </div>
 
@@ -147,54 +152,63 @@ export function DeviceRunningApps({ device, apps }: DeviceRunningAppsProps) {
                 </td>
               </tr>
             ) : (
-              filteredApps.map((app) => {
+              filteredApps.map((app, index) => {
+                const hasPid = app.pid > 0
                 const rowBusy =
                   busyKey === `${app.pid}-priority` || priorityBusy
                 return (
-                  <tr key={`${app.pid}-${app.name}`}>
+                  <tr key={`${app.pid}-${app.name}-${index}`}>
                     <td>{app.name}</td>
-                    <td>{app.pid}</td>
+                    <td>{hasPid ? app.pid : '—'}</td>
                     <td>{app.cpuPercent}%</td>
                     <td>{app.memoryMb} MB</td>
                     {canCommand ? (
                       <td>
-                        <div className="apps-priority">
-                          <label className="apps-priority__label">
-                            <span className="sr-only">
-                              Priority for {app.name}
-                            </span>
-                            <select
-                              className="field__control field__control--sm"
-                              value={
-                                priorityByPid[app.pid] ??
-                                ProcessPriority.Normal
-                              }
+                        {hasPid ? (
+                          <div className="apps-priority">
+                            <label className="apps-priority__label">
+                              <span className="sr-only">
+                                Priority for {app.name}
+                              </span>
+                              <select
+                                className="field__control field__control--sm"
+                                value={
+                                  priorityByPid[app.pid] ??
+                                  ProcessPriority.Normal
+                                }
+                                disabled={rowBusy}
+                                onChange={(event) =>
+                                  setPriorityByPid((current) => ({
+                                    ...current,
+                                    [app.pid]: event.target
+                                      .value as ProcessPriority,
+                                  }))
+                                }
+                              >
+                                <option value={ProcessPriority.Idle}>
+                                  Idle
+                                </option>
+                                <option value={ProcessPriority.Low}>Low</option>
+                                <option value={ProcessPriority.Normal}>
+                                  Normal
+                                </option>
+                                <option value={ProcessPriority.High}>
+                                  High
+                                </option>
+                              </select>
+                            </label>
+                            <button
+                              type="button"
+                              className="btn btn--secondary btn--sm"
                               disabled={rowBusy}
-                              onChange={(event) =>
-                                setPriorityByPid((current) => ({
-                                  ...current,
-                                  [app.pid]: event.target
-                                    .value as ProcessPriority,
-                                }))
-                              }
+                              onClick={() => requestSetPriority(app)}
                             >
-                              <option value={ProcessPriority.Idle}>Idle</option>
-                              <option value={ProcessPriority.Low}>Low</option>
-                              <option value={ProcessPriority.Normal}>
-                                Normal
-                              </option>
-                              <option value={ProcessPriority.High}>High</option>
-                            </select>
-                          </label>
-                          <button
-                            type="button"
-                            className="btn btn--secondary btn--sm"
-                            disabled={rowBusy}
-                            onClick={() => requestSetPriority(app)}
-                          >
-                            Set
-                          </button>
-                        </div>
+                              Set
+                            </button>
+                          </div>
+                        ) : (
+                          <span className="apps-toolbar__meta">Name only</span>
+                        )}
                       </td>
                     ) : null}
                   </tr>

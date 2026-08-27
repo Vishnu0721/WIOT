@@ -24,10 +24,25 @@ export function getApiBaseUrl(): string {
   return DEFAULT_BASE
 }
 
+/**
+ * Live API is the default for clones/clients.
+ * Opt into browser mock UI only with VITE_USE_API=false (local smoke without API).
+ */
 export function isApiModeEnabled(): boolean {
-  const flag = String(import.meta.env.VITE_USE_API ?? '').toLowerCase()
-  return flag === 'true' || flag === '1' || flag === 'yes'
+  const flag = String(import.meta.env.VITE_USE_API ?? '')
+    .trim()
+    .toLowerCase()
+  if (
+    flag === 'false' ||
+    flag === '0' ||
+    flag === 'no' ||
+    flag === 'off'
+  ) {
+    return false
+  }
+  return true
 }
+
 
 type UnauthorizedListener = () => void
 const unauthorizedListeners = new Set<UnauthorizedListener>()

@@ -2,17 +2,16 @@
 
 Responsive React portal for fleet monitoring, alerts, CEP rules, and device commands.
 
-Works with **mock services** by default, or live API when `VITE_USE_API=true` (see `.env.example`).
+Works with the **live API by default**. Browser mock devices only when `VITE_USE_API=false` (see `.env.example` / `.env.development`).
 
 ## Run locally
 
 ```bash
 npm install
-# copy .env.example → .env and set VITE_USE_API=true for live API
 npm run dev
 ```
 
-Open `http://127.0.0.1:5173` (prefer `127.0.0.1` over `localhost` with the Vite API proxy).
+Open `http://127.0.0.1:5173` (prefer `127.0.0.1` over `localhost` with the Vite API proxy). Run `services/api` with Atlas configured for real agent devices.
 
 ## Demo accounts
 

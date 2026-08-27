@@ -19,8 +19,9 @@ _uow: MemoryUnitOfWork | None = None
 def get_uow() -> UnitOfWork:
     global _uow
     if _uow is None:
+        settings = get_settings()
         _uow = MemoryUnitOfWork()
-        seed_memory_uow(_uow)
+        seed_memory_uow(_uow, include_demo_fleet=settings.demo_fleet)
     return _uow
 
 

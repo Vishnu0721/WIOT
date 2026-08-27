@@ -109,7 +109,7 @@ class DiagnosticsService:
                 mongoReachable=False,
                 notes=[
                     "MONGODB_URI / WIOT_MONGODB_URI is not set — "
-                    "portal is using in-memory demo devices.",
+                    "portal has no Atlas fleet (empty unless WIOT_DEMO_FLEET=true).",
                     "Live Restart delivery requires Mongo + a devices.webhook_url row.",
                 ],
             )

@@ -15,7 +15,7 @@ import type {
   User,
 } from '@/domain/types'
 
-/** Authentication contract — HTTP when VITE_USE_API=true, mock otherwise. */
+/** Authentication contract — HTTP by default; mock when VITE_USE_API=false. */
 export interface IAuthService {
   login(credentials: LoginCredentials): Promise<ServiceResponse<AuthSession>>
   logout(): Promise<ServiceResponse<void>>

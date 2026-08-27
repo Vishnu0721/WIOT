@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from app.repositories.mongo.mapper import (  # noqa: E402
+    map_doc_to_running_apps,
     map_telemetry_doc_to_device,
     resolve_device_key,
     resolve_human_label,
@@ -69,6 +70,62 @@ def main() -> int:
     assert mapped_named.name == "TEAMMATE-LAPTOP"
 
     assert map_telemetry_doc_to_device(empty) is None
+
+    apps_doc = {
+        "running_applications": [
+            {
+                "name": "chrome.exe",
+                "pid": 932,
+                "cpu_percent": 1.5,
+                "memory_rss_mb": 220.4,
+                "memory_percent": 1.2,
+            },
+            {
+                "name": "chrome.exe",
+                "pid": 5336,
+                "cpu_percent": 0.2,
+                "memory_rss_mb": 80.0,
+            },
+            {
+                "name": "legacy.exe",
+                "pid": 10,
+                "cpu_percent": 3,
+                "memory_mb": 64,
+            },
+        ]
+    }
+    apps = map_doc_to_running_apps(apps_doc)
+    assert len(apps) == 3
+    by_pid = {app.pid: app for app in apps}
+    assert by_pid[932].memory_mb == 220.4
+    assert by_pid[5336].memory_mb == 80.0
+    assert by_pid[10].memory_mb == 64.0
+    # Same executable name with different PIDs stay separate rows.
+    assert [a.pid for a in apps if a.name == "chrome.exe"] == [932, 5336]
+
+    # Legacy name-only shape — show every name; pid=0 (no invented OS pids).
+    legacy = map_doc_to_running_apps(
+        {
+            "running_applications": {
+                "count": 3,
+                "apps": ["AggregatorHost.exe", "Cursor.exe", ""],
+            }
+        }
+    )
+    assert [a.name for a in legacy] == ["AggregatorHost.exe", "Cursor.exe"]
+    assert all(a.pid == 0 for a in legacy)
+
+    # No portal hard-cap (agent may send 150+ / 200+ processes).
+    big = map_doc_to_running_apps(
+        {
+            "running_applications": [
+                {"name": f"proc{i}.exe", "pid": i + 1, "cpu_percent": 0.1}
+                for i in range(220)
+            ]
+        }
+    )
+    assert len(big) == 220
+
     print("mapper contract ok")
     return 0
 

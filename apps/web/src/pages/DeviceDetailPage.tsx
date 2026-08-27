@@ -1,7 +1,9 @@
 import { Link, useParams } from 'react-router-dom'
+import { useEffect } from 'react'
 import { DevicePlatform } from '@/domain/types'
 import { useServices } from '@/app/providers/useServices'
 import { useAsyncResource } from '@/shared/hooks/useAsyncResource'
+import { invalidateResources } from '@/shared/lib/resourceBus'
 import { AsyncBoundary } from '@/shared/ui/AsyncBoundary'
 import { DataSourceBanner, pickStaleMeta } from '@/shared/ui/DataSourceBanner'
 import { PageHeader } from '@/shared/ui/PageHeader'
@@ -12,6 +14,9 @@ import { getDeviceLabel } from '@/shared/lib/deviceDisplay'
 import { LazyMetricHistoryChart } from '@/features/devices/LazyMetricHistoryChart'
 import { DeviceRunningApps } from '@/features/devices/DeviceRunningApps'
 import { ErrorBoundary } from '@/shared/ui/ErrorBoundary'
+
+/** Agent writes Atlas directly — no Socket.IO event — so poll while this page is open. */
+const DEVICE_DETAIL_POLL_MS = 12_000
 
 export function DeviceDetailPage() {
   const { deviceId = '' } = useParams()
@@ -32,6 +37,36 @@ export function DeviceDetailPage() {
     [devices, deviceId],
     { invalidateOn: ['device', 'commands'] },
   )
+
+  useEffect(() => {
+    if (!deviceId) return
+
+    let timer: number | null = null
+
+    function schedule(delayMs: number) {
+      timer = window.setTimeout(() => {
+        if (document.visibilityState === 'hidden') {
+          schedule(DEVICE_DETAIL_POLL_MS)
+          return
+        }
+        invalidateResources('device', 'devices')
+        schedule(DEVICE_DETAIL_POLL_MS)
+      }, delayMs)
+    }
+
+    function onVisibility() {
+      if (document.visibilityState === 'visible') {
+        invalidateResources('device', 'devices')
+      }
+    }
+
+    document.addEventListener('visibilitychange', onVisibility)
+    schedule(DEVICE_DETAIL_POLL_MS)
+    return () => {
+      if (timer != null) window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [deviceId])
 
   const staleMeta = pickStaleMeta(
     deviceQuery.meta,
@@ -201,9 +236,8 @@ export function DeviceDetailPage() {
                 <div>
                   <h2 className="panel__title">Running apps</h2>
                   <p className="panel__subtitle">
-                    Sorted A–Z. Search by name. Admins can set process priority
-                    here; Free CPU and other commands are on Devices → ⋮ →
-                    Webhook.
+                    Latest agent snapshot. Same name with different PIDs are
+                    separate processes.
                   </p>
                 </div>
               </div>
@@ -213,7 +247,7 @@ export function DeviceDetailPage() {
                 data={appsQuery.data}
                 isEmpty={appsQuery.data?.length === 0}
                 emptyTitle="No running apps"
-                emptyMessage="This device has no reported user apps right now."
+                emptyMessage="No process list from the agent yet."
                 onRetry={appsQuery.reload}
                 loadingLabel="Loading apps…"
               >

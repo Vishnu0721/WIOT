@@ -330,6 +330,12 @@ class MongoTelemetryReader:
         return int(result.deleted_count)
 
     def get_running_apps(self, device_id: str) -> list[RunningAppOut]:
+        """Return apps from the newest telemetry doc that includes a process list.
+
+        Prefer the latest snapshot so the detail page tracks what the agent
+        just wrote — do not fall back to an older capped/stale list when a
+        newer doc already has apps (including legacy name-only strings).
+        """
         try:
             docs = self._latest_matching_docs(device_id, limit=_LATEST_CAP)
         except PyMongoError as exc:
@@ -341,7 +347,7 @@ class MongoTelemetryReader:
             apps = map_doc_to_running_apps(doc)
             if apps:
                 return apps
-        return map_doc_to_running_apps(docs[0])
+        return []
 
     def fleet_diagnostics(self) -> dict[str, Any]:
         """Read-only Atlas inventory stats for admin verify."""

@@ -279,7 +279,12 @@ def _build_history(device: DeviceOut, hours: int = 6) -> list[MetricSampleOut]:
     return samples
 
 
-def seed_memory_uow(uow: MemoryUnitOfWork) -> None:
+def seed_memory_uow(
+    uow: MemoryUnitOfWork,
+    *,
+    include_demo_fleet: bool = False,
+) -> None:
+    """Seed demo users always; seed fake devices/alerts only when opted in."""
     now = utcnow()
     password_hash = hash_password("wiot-demo")
 
@@ -303,6 +308,9 @@ def seed_memory_uow(uow: MemoryUnitOfWork) -> None:
             ),
         ]
     )
+
+    if not include_demo_fleet:
+        return
 
     devices = [
         DeviceOut(

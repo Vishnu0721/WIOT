@@ -21,6 +21,7 @@ if str(API_ROOT) not in sys.path:
 # Must run before importing app.config / app.main (dotenv won't override these).
 os.environ["MONGODB_URI"] = ""
 os.environ["WIOT_MONGODB_URI"] = ""
+os.environ["WIOT_DEMO_FLEET"] = "true"
 os.environ["WIOT_ALERT_EVALUATOR_ENABLED"] = "false"
 os.environ["WIOT_REALTIME_ENABLED"] = "false"
 

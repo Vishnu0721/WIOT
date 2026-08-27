@@ -54,6 +54,9 @@ class Settings(BaseSettings):
     ota_allowed_hosts: str = ""
     local_cache_enabled: bool = True
     local_cache_dir: str = ""
+    # When Atlas is not configured: seed Build Server / Edge Gateway only if true.
+    # Default false so a fresh clone without Mongo never looks like a live fleet.
+    demo_fleet: bool = False
     alert_evaluator_enabled: bool = True
     alert_eval_seconds: int = Field(default=45, ge=15, le=600)
     alert_cpu_percent: float = Field(default=90.0, ge=1.0, le=100.0)
