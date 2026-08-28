@@ -48,6 +48,8 @@ export function useAsyncResource<T>(
   const lastSuccessRef = useRef<T | null>(null)
   const lastMetaRef = useRef<DataMeta | undefined>(undefined)
   const requestIdRef = useRef(0)
+  const inFlightRef = useRef(false)
+  const pendingRefreshRef = useRef(false)
 
   const depsKey = deps.map(String).join('|')
   const invalidateKey = (options.invalidateOn ?? []).join('|')
@@ -61,6 +63,8 @@ export function useAsyncResource<T>(
     hasLoadedOnceRef.current = false
     lastSuccessRef.current = null
     lastMetaRef.current = undefined
+    inFlightRef.current = false
+    pendingRefreshRef.current = false
     setSoftError(null)
     setState({ status: 'loading' })
   }, [depsKey])
@@ -70,6 +74,12 @@ export function useAsyncResource<T>(
     const showLoading = !hasLoadedOnceRef.current
 
     async function run() {
+      if (inFlightRef.current) {
+        pendingRefreshRef.current = true
+        return
+      }
+      inFlightRef.current = true
+
       if (showLoading) {
         setState({ status: 'loading' })
         setIsRefreshing(false)
@@ -115,13 +125,25 @@ export function useAsyncResource<T>(
         setSoftError(null)
         setState({ status: 'error', message })
       } finally {
+        inFlightRef.current = false
         if (requestId === requestIdRef.current) {
           setIsRefreshing(false)
+          if (pendingRefreshRef.current) {
+            pendingRefreshRef.current = false
+            setTick((value) => value + 1)
+          }
         }
       }
     }
 
     void run()
+
+    return () => {
+      requestIdRef.current += 1
+      inFlightRef.current = false
+      pendingRefreshRef.current = false
+      setIsRefreshing(false)
+    }
   }, [tick, depsKey])
 
   useEffect(() => {

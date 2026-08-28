@@ -30,8 +30,9 @@ def _realtime_status(settings: Settings) -> dict:
 def _storage_status(settings: Settings) -> dict:
     if not is_mongo_configured(settings):
         return {"mode": "memory", "mongoConfigured": False, "mongoReachable": False}
-    # Keep health snappy when Atlas IP/DNS is broken (was blocking ~8s).
-    reachable = ping_mongo(settings, timeout_ms=1000)
+    # Allow Atlas a few seconds on /health — 1s caused false "unreachable" banners
+    # while fleet reads still succeeded on the shared client.
+    reachable = ping_mongo(settings, timeout_ms=3000)
     return {
         "mode": "mongo+memory" if reachable else "memory-fallback",
         "mongoConfigured": True,

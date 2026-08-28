@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from app.repositories.mongo.mapper import (  # noqa: E402
+    doc_includes_apps_snapshot,
     map_doc_to_running_apps,
     map_telemetry_doc_to_device,
     resolve_device_key,
@@ -125,6 +126,12 @@ def main() -> int:
         }
     )
     assert len(big) == 220
+
+    assert doc_includes_apps_snapshot({"running_applications_count": 0}) is True
+    assert doc_includes_apps_snapshot({"running_applications": []}) is True
+    assert doc_includes_apps_snapshot({"running_applications": {"apps": []}}) is True
+    assert doc_includes_apps_snapshot({"cpu_percent": 1}) is False
+    assert map_doc_to_running_apps({"running_applications": []}) == []
 
     print("mapper contract ok")
     return 0

@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
 import { getApiBaseUrl, isApiModeEnabled } from '@/services/http/apiClient'
 
-type StorageHint = 'unknown' | 'memory' | 'mongo' | 'mongo-fallback'
+type StorageHint = 'unknown' | 'memory' | 'mongo'
 
 /**
- * Visible when a clone is running without live config (.env is gitignored),
- * or when Atlas is configured but temporarily unreachable.
+ * Visible when a clone runs without Atlas configured (memory mode).
+ * Temporary Atlas blips are surfaced per-page via DataSourceBanner (stale meta),
+ * not a second global banner — avoids "unreachable" stuck while data is live.
  */
 export function DevDataModeBanner() {
   const [storage, setStorage] = useState<StorageHint>('unknown')
@@ -33,16 +34,15 @@ export function DevDataModeBanner() {
           .trim()
           .toLowerCase()
 
-        // Exact modes from services/api health — do not use includes('memory')
-        // on "mongo+memory" (that false-positive showed this banner on live fleets).
         if (mode === 'mongo+memory' || mode.startsWith('mongo+')) {
           setStorage('mongo')
         } else if (mode === 'memory-fallback') {
-          setStorage('mongo-fallback')
-        } else if (mode === 'memory') {
-          setStorage('memory')
+          // Atlas configured but ping failed — per-page DataSourceBanner handles cache.
+          setStorage('mongo')
         } else if (mode.includes('mongo')) {
           setStorage('mongo')
+        } else if (mode === 'memory') {
+          setStorage('memory')
         } else if (mode) {
           setStorage('memory')
         }
@@ -86,20 +86,6 @@ export function DevDataModeBanner() {
             restart the API until <code>/health</code> shows{' '}
             <code>storage=mongo+memory</code>. Optional offline demo fleet:{' '}
             <code>WIOT_DEMO_FLEET=true</code>.
-          </span>
-        </div>
-      </div>
-    )
-  }
-
-  if (storage === 'mongo-fallback') {
-    return (
-      <div className="data-source-banner" role="status">
-        <div className="data-source-banner__text">
-          <strong>Atlas unreachable</strong>
-          <span>
-            Mongo is configured but the API cannot reach it right now. Showing
-            fallback/cache data until connectivity returns.
           </span>
         </div>
       </div>

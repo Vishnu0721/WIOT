@@ -65,7 +65,10 @@ export function AlertList({ alerts, onChanged }: AlertListProps) {
             <div className="alert-item__meta">
               <span>
                 Device:{' '}
-                <Link to={`/devices/${alert.deviceId}`} title={label.technicalId}>
+                <Link
+                  to={`/devices/${encodeURIComponent(alert.deviceId)}`}
+                  title={label.technicalId}
+                >
                   {label.displayName}
                 </Link>
                 {label.isFallbackName ? (

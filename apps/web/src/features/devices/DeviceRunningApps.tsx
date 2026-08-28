@@ -135,11 +135,11 @@ export function DeviceRunningApps({ device, apps }: DeviceRunningAppsProps) {
         <table className="table">
           <thead>
             <tr>
-              <th>Name</th>
-              <th>PID</th>
-              <th>CPU</th>
-              <th>Memory</th>
-              {canCommand ? <th>Priority</th> : null}
+              <th scope="col">Name</th>
+              <th scope="col">PID</th>
+              <th scope="col">CPU</th>
+              <th scope="col">Memory</th>
+              {canCommand ? <th scope="col">Priority</th> : null}
             </tr>
           </thead>
           <tbody>
@@ -154,8 +154,7 @@ export function DeviceRunningApps({ device, apps }: DeviceRunningAppsProps) {
             ) : (
               filteredApps.map((app, index) => {
                 const hasPid = app.pid > 0
-                const rowBusy =
-                  busyKey === `${app.pid}-priority` || priorityBusy
+                const rowBusy = busyKey === `${app.pid}-priority`
                 return (
                   <tr key={`${app.pid}-${app.name}-${index}`}>
                     <td>{app.name}</td>

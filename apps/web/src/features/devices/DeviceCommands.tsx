@@ -32,12 +32,6 @@ const COMMANDS = [
     cardClass: 'command-card--restart',
   },
   {
-    type: CommandType.Shutdown,
-    title: 'Shut down',
-    description: 'Schedule a full shutdown through the OS agent.',
-    cardClass: 'command-card--shutdown',
-  },
-  {
     type: CommandType.Ota,
     title: 'OTA update',
     description:
@@ -219,14 +213,6 @@ export function DeviceCommands({ device }: DeviceCommandsProps) {
     await send({ type: CommandType.Restart }, 'Restart device')
   }
 
-  async function sendShutdown() {
-    const ok = window.confirm(
-      `Shut down “${device.name}”? The agent will schedule a system shutdown.`,
-    )
-    if (!ok) return
-    await send({ type: CommandType.Shutdown }, 'Shut down')
-  }
-
   async function sendOta() {
     const version = otaVersion.trim()
     const url = otaUrl.trim()
@@ -391,8 +377,6 @@ export function DeviceCommands({ device }: DeviceCommandsProps) {
                   disabled={windowsBlocked || busy}
                   onClick={() => {
                     if (command.type === CommandType.Restart) void sendRestart()
-                    else if (command.type === CommandType.Shutdown)
-                      void sendShutdown()
                     else if (command.type === CommandType.Ota) void sendOta()
                     else void sendRdp()
                   }}

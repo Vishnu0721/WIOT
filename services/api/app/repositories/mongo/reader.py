@@ -19,6 +19,7 @@ from app.repositories.mongo.client import (
 from app.repositories.mongo.mapper import (
     as_utc,
     derive_status,
+    doc_includes_apps_snapshot,
     map_doc_to_metric_samples,
     map_doc_to_running_apps,
     map_telemetry_doc_to_device,
@@ -344,9 +345,8 @@ class MongoTelemetryReader:
         if not docs:
             return []
         for doc in docs:
-            apps = map_doc_to_running_apps(doc)
-            if apps:
-                return apps
+            if doc_includes_apps_snapshot(doc):
+                return map_doc_to_running_apps(doc)
         return []
 
     def fleet_diagnostics(self) -> dict[str, Any]:

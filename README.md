@@ -1,47 +1,121 @@
 # wIoT
 
-Centralized device monitoring and remote management. Planned domain: [wiot.app](https://wiot.app).
+Centralized device monitoring and remote management for a Windows/Linux agent fleet. Planned domain: [wiot.app](https://wiot.app).
 
-## Unified Web Portal — run locally
+This repo is the **Unified Web Portal** track: React UI, FastAPI backend, optional Socket.IO realtime, and MongoDB Atlas reads of agent telemetry.
 
-Three terminals. Start **API first**, then optional realtime, then the portal.
+---
+
+## Architecture
+
+```text
+┌─────────────────┐     writes      ┌──────────────────────┐
+│  OS agent       │ ──────────────► │ MongoDB Atlas        │
+│  (osagent branch)│                 │  telemetry, devices, │
+└────────┬────────┘                 │  alerts, …           │
+         │                           └──────────┬───────────┘
+         │ poll / webhook                       │ read
+         ▼                                      ▼
+┌─────────────────┐     JWT + REST    ┌──────────────────────┐
+│ Render command  │ ◄──────────────── │ services/api         │
+│ backend (opt.)  │                   │ FastAPI              │
+└─────────────────┘                   └──────────┬───────────┘
+                                                 │
+                    ┌────────────────────────────┼────────────────────────────┐
+                    │                            │                            │
+                    ▼                            ▼                            ▼
+           ┌────────────────┐          ┌────────────────┐          ┌────────────────┐
+           │ services/      │          │ apps/web       │          │ Local disk     │
+           │ realtime       │ ────────►│ React portal   │          │ fleet cache    │
+           │ Socket.IO      │  events  │                │          │ (Atlas blips)  │
+           └────────────────┘          └────────────────┘          └────────────────┘
+```
+
+| Layer | Path | Role |
+|-------|------|------|
+| **Portal UI** | `apps/web` | Login, dashboard, devices, alerts, CEP rules, device commands |
+| **Portal API** | `services/api` | JWT auth, Atlas fleet reads, alerts/CEP, command queue + Render proxy |
+| **Realtime** | `services/realtime` | Socket.IO gateway (API notifies → browsers refresh) — optional |
+| **Agent stack** | `osagent` branch (separate) | Collects telemetry, writes Atlas, polls commands, webhook listener |
+
+**Data paths**
+
+- **Live telemetry** → agent/osagent backend → **Atlas** → portal API → browser.
+- **Portal ingest** `POST /api/v1/telemetry/batch` is **demo/smoke only** (in-memory), not production agent ingest.
+- **Commands** → browser → portal API (admin JWT) → Render pull backend (`WIOT_COMMAND_BACKEND_TOKEN`, server-side) and/or queued `portal_commands` for agent poll.
+- **Device detail refresh** → HTTP poll every **10 seconds** while the page is open (agent writes Atlas directly; no Socket.IO event for every telemetry doc).
+
+Agent contract: [`services/api/docs/AGENT_API_CONTRACT.md`](services/api/docs/AGENT_API_CONTRACT.md)
+
+---
+
+## Repository layout
+
+```text
+WIOT/
+├── apps/web/              # React + Vite portal
+├── services/api/          # FastAPI (fleet reads, auth, commands, alerts)
+├── services/realtime/     # Socket.IO gateway
+├── scripts/               # start-api.ps1, start-realtime.ps1, smoke-all.ps1
+├── docs/STABILITY.md      # Hardening notes and phase map
+└── README.md              # this file
+```
+
+---
+
+## Prerequisites
+
+| Requirement | Notes |
+|-------------|--------|
+| **Node.js 20+** and npm | Portal + realtime |
+| **Python 3.11+** | API |
+| **MongoDB Atlas URI** | Required for **real agent devices**. Without it the device list stays **empty** (not fake data). |
+| **PowerShell** (Windows) | Helper scripts under `scripts/` |
+
+---
+
+## Quick start (fresh clone)
+
+Use **three terminals**. Start the **API first**, then optional realtime, then the portal.
 
 | Service | URL | Required? |
 |---------|-----|-----------|
-| API (`services/api`) | http://127.0.0.1:8000 | Yes (for live fleet) |
-| Realtime (`services/realtime`) | http://127.0.0.1:8010 | Optional (live updates) |
-| Portal (`apps/web`) | http://127.0.0.1:5173 | Yes |
+| API (`services/api`) | http://127.0.0.1:8000 | **Yes** (live fleet) |
+| Realtime (`services/realtime`) | http://127.0.0.1:8010 | Optional |
+| Portal (`apps/web`) | http://127.0.0.1:5173 | **Yes** |
 
-Prefer **`127.0.0.1`** over `localhost` so the Vite proxy to the API works reliably.
+> **Important:** Open the portal at **`http://127.0.0.1:5173`**, not `localhost`.  
+> With an empty `VITE_API_BASE_URL`, Vite proxies `/api` and `/health` to port 8000 on the same origin. Mixing `localhost` and `127.0.0.1` can cause browser fetch failures (Private Network Access).
 
----
+### Step 1 — Configure environment
 
-### 1. Prerequisites
+`.env` files are **gitignored**. After clone you must set Atlas locally (share URIs securely with teammates).
 
-- Node.js 20+ and npm
-- Python 3.11+
-- MongoDB Atlas URI (for live agent devices). Without it the device list stays **empty** (set `WIOT_DEMO_FLEET=true` only if you intentionally want offline demo devices).
+**Option A — repo root** (recommended for Atlas):
 
----
-
-### 2. Environment
-
-**Repo root** (gitignored) — Atlas connection used by the API:
+Create `.env` at the repo root:
 
 ```env
-MONGODB_URI=mongodb+srv://...
+MONGODB_URI=mongodb+srv://USER:PASS@cluster.example.mongodb.net/?retryWrites=true&w=majority
+DATABASE_NAME=wiot
 COLLECTION_NAME=telemetry
 ```
 
-Or set `WIOT_MONGODB_URI` in `services/api/.env` (copy from `services/api/.env.example`).
-
-**Portal** — from `apps/web`:
+**Option B — API package:**
 
 ```powershell
+cd services\api
 copy .env.example .env
 ```
 
-Ensure `.env` contains:
+Set `WIOT_MONGODB_URI=` to the same Atlas connection string.
+
+**Portal** — live API is the **default** even without a local `.env`:
+
+- Committed defaults: `apps/web/.env.development` (`VITE_USE_API=true`)
+- On first `npm run dev`, `apps/web/.env` is auto-created from `.env.example` if missing
+
+Optional local override (`apps/web/.env`):
 
 ```env
 VITE_USE_API=true
@@ -50,13 +124,20 @@ VITE_REALTIME_ENABLED=true
 VITE_REALTIME_URL=http://127.0.0.1:8010
 ```
 
-Leave `VITE_API_BASE_URL` empty so Vite proxies `/api` and `/health` to port 8000.
+Leave `VITE_API_BASE_URL` empty for the Vite dev proxy.
 
-Keep `WIOT_SECRET_KEY` the same in `services/api/.env` and `services/realtime/.env` if you run realtime.
+**Commands (Render backend)** — server-side only in `services/api/.env`:
 
----
+```env
+WIOT_COMMAND_BACKEND_URL=https://wiot-backend.onrender.com
+WIOT_COMMAND_BACKEND_TOKEN=<your-admin-token>
+```
 
-### 3. Start the API
+Never put this token in `apps/web` `VITE_*` variables — Vite exposes them in the browser bundle.
+
+**Realtime (optional)** — copy `services/realtime/.env.example` → `.env` and keep **`WIOT_SECRET_KEY` identical** to `services/api/.env`.
+
+### Step 2 — Start the API
 
 ```powershell
 .\scripts\start-api.ps1
@@ -72,17 +153,15 @@ pip install -r requirements.txt
 uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-Check:
+Verify:
 
 - Health: http://127.0.0.1:8000/health  
-- Docs: http://127.0.0.1:8000/docs  
+- OpenAPI: http://127.0.0.1:8000/docs  
 
-Startup log should say `storage=mongo+memory` when Atlas is configured.  
-`storage=memory` means demo devices only — fix `MONGODB_URI` / `WIOT_MONGODB_URI` and restart the API.
+Expect **`storage=mongo+memory`** when Atlas is configured.  
+`storage=memory` means no Atlas URI — fleet list will be empty until Mongo is set.
 
----
-
-### 4. Start realtime (optional)
+### Step 3 — Start realtime (optional)
 
 ```powershell
 .\scripts\start-realtime.ps1
@@ -98,11 +177,9 @@ npm run dev
 
 Health: http://127.0.0.1:8010/health  
 
-The portal still works if realtime is down (HTTP only; status may show degraded).
+The portal works without realtime (HTTP + 5s device-detail polling still updates data).
 
----
-
-### 5. Start the portal
+### Step 4 — Start the portal
 
 ```powershell
 cd apps\web
@@ -114,81 +191,148 @@ Open **http://127.0.0.1:5173**
 
 #### Demo login
 
-| Email | Password | Role | Name |
-|-------|----------|------|------|
+| Email | Password | Role | Display name |
+|-------|----------|------|--------------|
 | `admin@wiot.app` | `wiot-demo` | admin | Vishnu |
 | `viewer@wiot.app` | `wiot-demo` | viewer | Ram |
 
----
+With Mongo configured, users are stored in Atlas `portal_users` (seeded once when empty).
 
-### 6. Confirm it is live
+### Step 5 — Confirm live fleet
 
-1. Devices list shows **your agent hosts** from Atlas (not Build Server / Edge Gateway).
+1. **Devices** shows agent hosts from Atlas (hostnames like `B_Vishnu`, `myThinkPad5G`) — **not** Build Server / Edge Gateway.
 2. `GET http://127.0.0.1:8000/health` → `storageDetail.mongoConfigured: true`.
-3. Optional admin check: `GET /api/v1/diagnostics/fleet` or:
+3. Admin diagnostics:
 
 ```powershell
 cd services\api
 .\.venv\Scripts\python.exe scripts\diagnose_fleet.py
 ```
 
-**Commands (admin):** Devices → ⋮ → **Webhook** (Restart, Shutdown, OTA, RDP) · device detail → **Running apps** (stop / suspend / resume).
+Or `GET /api/v1/diagnostics/fleet` with an admin JWT.
 
 ---
 
-### Smoke / stability
+## Portal features (where things live)
+
+| Feature | Location |
+|---------|----------|
+| Fleet list + filters | **Devices** |
+| Vitals, metric chart, running apps | **Device detail** (auto-refresh every **5s** while open) |
+| Restart, OTA, RDP, shell, Free CPU | **Devices** → ⋮ → **Webhook** |
+| Process priority | **Device detail** → Running apps → **Set** |
+| Alerts | **Alerts** |
+| CEP rules | **Settings** (admin) |
+| Fleet Q&A assistant | Data-backed (devices/alerts), not a generative LLM |
+
+Running apps show **only what the agent uploaded** to Atlas — no portal default list. Legacy name-only process rows display without PID; full rows include CPU and RSS memory.
+
+---
+
+## Environment reference
+
+### Portal (`apps/web`)
+
+| Variable | Default | Purpose |
+|----------|---------|---------|
+| `VITE_USE_API` | `true` (via `.env.development`) | `false` = browser mock devices (offline UI dev only) |
+| `VITE_API_BASE_URL` | empty | Empty = Vite proxy to `:8000`. Set full URL only for direct API access. |
+| `VITE_REALTIME_ENABLED` | `true` | Socket.IO client |
+| `VITE_REALTIME_URL` | `http://127.0.0.1:8010` | Realtime gateway |
+
+### API (`services/api` or repo root)
+
+| Variable | Purpose |
+|----------|---------|
+| `MONGODB_URI` / `WIOT_MONGODB_URI` | Atlas connection — **required for live devices** |
+| `WIOT_MONGODB_DATABASE` | Default `wiot` |
+| `WIOT_MONGODB_COLLECTION` | Default `telemetry` |
+| `WIOT_SECRET_KEY` | JWT signing — **must match realtime** |
+| `WIOT_COMMAND_BACKEND_TOKEN` | Render admin token (server-side commands) |
+| `WIOT_WEBHOOK_AUTH_TOKEN` | Must match agent when webhook auth is enabled |
+| `WIOT_DEMO_FLEET` | Default `false`. Set `true` only for offline demo devices (Build Server, …) |
+
+Full list: [`services/api/.env.example`](services/api/.env.example)
+
+**Dummy data only appears when:** `VITE_USE_API=false` (browser mock) or `WIOT_DEMO_FLEET=true` (API seed).
+
+---
+
+## Smoke / stability checks
+
+With API running on `:8000`:
 
 ```powershell
 .\scripts\smoke-all.ps1
+```
+
+Individual checks:
+
+```powershell
+# API offline (memory + demo fleet)
+cd services\api
+python scripts\smoke_offline.py
+python scripts\test_mapper_contract.py
+
+# API live (needs running server + login)
+python scripts\smoke.py
+python scripts\diagnose_fleet.py
+
+# Portal
+cd apps\web
+npm run typecheck
+npm run smoke
 ```
 
 More detail: [`docs/STABILITY.md`](docs/STABILITY.md)
 
 ---
 
-## How the pieces connect
+## Troubleshooting
 
-```text
-OS agent → osagent backend → MongoDB Atlas (telemetry, devices, …)
-Portal    → services/api   → reads same Atlas
-              └── commands POST → agent webhook_url/command
-```
+| Symptom | Likely cause | Fix |
+|---------|--------------|-----|
+| **Empty devices** after clone | No Atlas URI on API | Set `MONGODB_URI` / `WIOT_MONGODB_URI`, restart API, check `/health` → `storage=mongo+memory` |
+| **Build Server / Edge Gateway** | Browser mock or demo fleet | Remove `VITE_USE_API=false`; set `WIOT_DEMO_FLEET=false`; restart Vite + API |
+| **Login or fetch fails** | API not running, or wrong host | Start API on `:8000`; use **127.0.0.1:5173** not localhost |
+| **Bad Gateway** in UI | API restarting or Render cold start | Wait a few seconds; portal retries GETs; command proxy retries 502s |
+| **Cached / stale banner** | Atlas briefly unreachable | API serves last disk cache; fix connectivity; click Refresh |
+| **Commands fail** | Missing Render token or device not enrolled | Set `WIOT_COMMAND_BACKEND_TOKEN` in `services/api/.env` |
+| **Realtime unreachable** | Gateway not running | Optional — portal still works over HTTP + polling |
+| **Unnamed device** rows | Agent missing `device_name` | Agent must send hostname as `device_name` on every upload |
+| **Running apps empty** but count > 0 | Latest snapshot omitted process list, or name-only legacy shape | Check Atlas doc; agent should upload `{ name, pid, cpu_percent, memory_rss_mb }` objects |
+| **Apps capped at ~200** | Agent truncates upload array | Portal shows what agent stored; raise limit in agent collector |
+| **JWT / Socket.IO auth errors** after config change | `WIOT_SECRET_KEY` mismatch | Use same key in API and realtime `.env`; log in again |
 
-| Path | Purpose |
+### Fresh clone checklist (teammates / client)
+
+1. Clone repo.
+2. Add **Atlas URI** (root `.env` or `services/api/.env`).
+3. Add **`WIOT_COMMAND_BACKEND_TOKEN`** if using Render commands.
+4. `.\scripts\start-api.ps1` → confirm `/health`.
+5. `cd apps\web && npm install && npm run dev` → open **127.0.0.1:5173**.
+6. Log in as `admin@wiot.app` / `wiot-demo`.
+7. Devices list should match your agent fleet in Atlas.
+
+### Intentional offline / demo mode
+
+| Goal | Setting |
 |------|---------|
-| `apps/web` | Unified Web Portal (React) |
-| `services/api` | JWT auth, Atlas reads, alerts/CEP, command delivery |
-| `services/realtime` | Socket.IO gateway (API → browsers) |
-| `osagent` branch | OS agent + agent backend (writes Atlas / registers `webhook_url`) |
+| UI dev without API | `VITE_USE_API=false` in `apps/web/.env` |
+| API smoke with fake devices | `WIOT_DEMO_FLEET=true` in `services/api/.env` (used by `smoke_offline.py`) |
 
-Agent contract: [`services/api/docs/AGENT_API_CONTRACT.md`](services/api/docs/AGENT_API_CONTRACT.md)
-
-Live fleet data comes from **Atlas**. Portal `POST /api/v1/telemetry/batch` is demo/smoke only (in-memory), not production agent ingest.
+Do **not** enable these for production or client demos of live agents.
 
 ---
 
-## Troubleshooting
+## Related docs
 
-| Symptom | Likely cause |
-|---------|----------------|
-| Empty devices after clone | API missing Atlas URI — set `MONGODB_URI` / `WIOT_MONGODB_URI`, restart API, confirm `/health` → `storage=mongo+memory` |
-| Demo devices (Build Server, …) | Portal mock (`VITE_USE_API=false`) **or** API `WIOT_DEMO_FLEET=true` without Mongo |
-| Login / API fetch fails | API not on :8000, or open portal at `localhost` instead of `127.0.0.1` |
-| Commands fail | Missing `WIOT_COMMAND_BACKEND_TOKEN` in `services/api/.env`, or device not enrolled on Render |
-| Intermittent **Bad Gateway** | Render free tier waking up, or local API restarting (`uvicorn --reload`). Retry after a few seconds; portal now auto-retries GETs and command proxy retries cold-start 502s |
-| Realtime “unreachable” | Realtime not running — optional; portal still works over HTTP |
-
-### Fresh clone → live agent devices
-
-`.env` files with secrets are not in git. After clone:
-
-1. **Portal** — `apps/web` already ships `.env.development` with `VITE_USE_API=true` (live API is the default). `npm run dev` also creates `.env` from `.env.example` if missing. Opt into browser mock only with `VITE_USE_API=false`.
-2. **API** — set `MONGODB_URI` (repo root `.env`) or `WIOT_MONGODB_URI` in `services/api/.env` to your Atlas URI.
-3. Optionally `WIOT_COMMAND_BACKEND_TOKEN` for Render commands.
-4. Start API first, confirm `http://127.0.0.1:8000/health` shows `"storage": "mongo+memory"`.
-5. Open the portal at `http://127.0.0.1:5173`.
-
-Without Atlas the Devices page stays empty (with a banner) — it will **not** invent Build Server / Edge Gateway unless you set `WIOT_DEMO_FLEET=true` or `VITE_USE_API=false`.
+| Doc | Contents |
+|-----|----------|
+| [`apps/web/README.md`](apps/web/README.md) | Portal scripts and `src/` layout |
+| [`services/api/README.md`](services/api/README.md) | API endpoints and env |
+| [`services/api/docs/AGENT_API_CONTRACT.md`](services/api/docs/AGENT_API_CONTRACT.md) | Agent telemetry + command contract |
+| [`docs/STABILITY.md`](docs/STABILITY.md) | Hardening, phases, command delivery |
 
 ---
 
@@ -196,10 +340,13 @@ Without Atlas the Devices page stays empty (with a banner) — it will **not** i
 
 | Area | State |
 |------|--------|
-| Portal UI + HTTP (`VITE_USE_API=true`) | Done |
-| Atlas device / metrics / apps reads | Done |
+| Portal UI + live API default | Done |
+| Atlas device / metrics / running apps reads | Done |
+| Device detail 5s HTTP poll | Done |
 | Threshold alerts + CEP UI | Done |
-| Realtime Socket.IO | Done |
-| Commands (restart, shutdown, OTA, RDP, process stop/suspend/resume) | Done |
+| Realtime Socket.IO | Done (optional) |
+| Commands (restart, OTA, RDP, process control) | Done |
+| Render command backend proxy | Done |
 | Durable users (`portal_users`) | Done when Mongo is set |
+| No dummy fleet on fresh clone (by default) | Done |
 | Generative LLM assistant | Out of scope (data-backed Q&A only) |

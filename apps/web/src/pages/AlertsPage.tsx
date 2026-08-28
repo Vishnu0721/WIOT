@@ -56,15 +56,23 @@ export function AlertsPage() {
             <button
               type="button"
               className="btn btn--secondary"
+              disabled={query.isLoading || query.isRefreshing}
+              aria-busy={query.isRefreshing}
               onClick={query.reload}
             >
-              Refresh
+              {query.isRefreshing ? 'Refreshing…' : 'Refresh'}
             </button>
           </>
         }
       />
 
       <DataSourceBanner meta={query.meta} onRetry={query.reload} />
+
+      {query.softError ? (
+        <p className="refresh-note" role="status">
+          Refresh delayed — showing last known alerts.
+        </p>
+      ) : null}
 
       {isAdmin ? (
         <div className="filters" role="tablist" aria-label="Alert filter">

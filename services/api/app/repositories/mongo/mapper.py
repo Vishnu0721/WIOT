@@ -339,3 +339,10 @@ def map_doc_to_running_apps(doc: dict[str, Any]) -> list[RunningAppOut]:
 
     result.sort(key=lambda app: (app.name.casefold(), app.pid))
     return result
+
+
+def doc_includes_apps_snapshot(doc: dict[str, Any]) -> bool:
+    """True when the agent included a process list (even if empty)."""
+    if doc.get("running_applications_count") is not None:
+        return True
+    return doc.get("running_applications") is not None

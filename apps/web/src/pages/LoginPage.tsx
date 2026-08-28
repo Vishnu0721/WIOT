@@ -108,6 +108,7 @@ export function LoginPage() {
               value={password}
               onChange={(event) => setPassword(event.target.value)}
               required
+              aria-invalid={Boolean(error)}
             />
           </div>
 

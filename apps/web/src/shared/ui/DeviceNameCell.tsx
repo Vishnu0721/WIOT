@@ -21,7 +21,7 @@ export function DeviceNameCell({
     <div className="device-name-cell">
       <Link
         className={emphasized ? 'device-card__name' : 'table__link'}
-        to={`/devices/${id}`}
+        to={`/devices/${encodeURIComponent(id)}`}
         title={label.technicalId}
       >
         {label.displayName}

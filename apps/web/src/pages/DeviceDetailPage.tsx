@@ -1,5 +1,5 @@
 import { Link, useParams } from 'react-router-dom'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { DevicePlatform } from '@/domain/types'
 import { useServices } from '@/app/providers/useServices'
 import { useAsyncResource } from '@/shared/hooks/useAsyncResource'
@@ -16,7 +16,7 @@ import { DeviceRunningApps } from '@/features/devices/DeviceRunningApps'
 import { ErrorBoundary } from '@/shared/ui/ErrorBoundary'
 
 /** Agent writes Atlas directly — no Socket.IO event — so poll while this page is open. */
-const DEVICE_DETAIL_POLL_MS = 12_000
+const DEVICE_DETAIL_POLL_MS = 10_000
 
 export function DeviceDetailPage() {
   const { deviceId = '' } = useParams()
@@ -43,6 +43,12 @@ export function DeviceDetailPage() {
 
     let timer: number | null = null
 
+    function refreshIfVisible() {
+      if (document.visibilityState !== 'hidden') {
+        invalidateResources('device', 'devices')
+      }
+    }
+
     function schedule(delayMs: number) {
       timer = window.setTimeout(() => {
         if (document.visibilityState === 'hidden') {
@@ -61,6 +67,7 @@ export function DeviceDetailPage() {
     }
 
     document.addEventListener('visibilitychange', onVisibility)
+    refreshIfVisible()
     schedule(DEVICE_DETAIL_POLL_MS)
     return () => {
       if (timer != null) window.clearTimeout(timer)
@@ -76,7 +83,26 @@ export function DeviceDetailPage() {
   const deviceLabel = deviceQuery.data
     ? getDeviceLabel(deviceQuery.data)
     : null
+  const [manualRefresh, setManualRefresh] = useState(false)
+
+  useEffect(() => {
+    if (!manualRefresh) return
+    if (
+      !deviceQuery.isRefreshing &&
+      !historyQuery.isRefreshing &&
+      !appsQuery.isRefreshing
+    ) {
+      setManualRefresh(false)
+    }
+  }, [
+    manualRefresh,
+    deviceQuery.isRefreshing,
+    historyQuery.isRefreshing,
+    appsQuery.isRefreshing,
+  ])
+
   const retryAll = () => {
+    setManualRefresh(true)
     deviceQuery.reload()
     historyQuery.reload()
     appsQuery.reload()
@@ -108,21 +134,16 @@ export function DeviceDetailPage() {
             <button
               type="button"
               className="btn btn--secondary"
-              onClick={retryAll}
               disabled={
+                manualRefresh ||
                 deviceQuery.isLoading ||
                 historyQuery.isLoading ||
-                appsQuery.isLoading ||
-                deviceQuery.isRefreshing ||
-                historyQuery.isRefreshing ||
-                appsQuery.isRefreshing
+                appsQuery.isLoading
               }
+              aria-busy={manualRefresh}
+              onClick={retryAll}
             >
-              {deviceQuery.isRefreshing ||
-              historyQuery.isRefreshing ||
-              appsQuery.isRefreshing
-                ? 'Refreshing…'
-                : 'Refresh'}
+              {manualRefresh ? 'Refreshing…' : 'Refresh'}
             </button>
             <BackToDevices />
           </>
@@ -130,6 +151,12 @@ export function DeviceDetailPage() {
       />
 
       <DataSourceBanner meta={staleMeta} onRetry={retryAll} />
+
+      {[deviceQuery, historyQuery, appsQuery].some((q) => q.softError) ? (
+        <p className="refresh-note" role="status">
+          Refresh delayed — showing last known snapshot.
+        </p>
+      ) : null}
 
       <AsyncBoundary
         isLoading={deviceQuery.isLoading}
@@ -145,7 +172,7 @@ export function DeviceDetailPage() {
             <section className="panel">
               <div className="panel__header">
                 <div>
-                  <h2 className="panel__title">{label.displayName}</h2>
+                  <h2 className="panel__title">Overview</h2>
                   <p className="panel__subtitle">
                     {formatPlatform(device.platform)} · last seen{' '}
                     {formatRelativeTime(device.lastSeenAt)}
@@ -156,13 +183,15 @@ export function DeviceDetailPage() {
                 <StatusBadge status={device.status} />
               </div>
 
-              <div className="tag-row" style={{ marginBottom: '1rem' }}>
-                {device.tags.map((tag) => (
-                  <span key={tag} className="tag">
-                    {tag}
-                  </span>
-                ))}
-              </div>
+              {device.tags.length > 0 ? (
+                <div className="tag-row tag-row--spaced">
+                  {device.tags.map((tag) => (
+                    <span key={tag} className="tag">
+                      {tag}
+                    </span>
+                  ))}
+                </div>
+              ) : null}
 
               <div className="vital-grid">
                 <div className="vital-tile">

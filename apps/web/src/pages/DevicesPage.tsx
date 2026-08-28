@@ -29,6 +29,9 @@ export function DevicesPage() {
     return list.filter((device) => device.status === filter)
   }, [query.data, filter])
 
+  const fleetEmpty = (query.data?.length ?? 0) === 0
+  const filteredEmpty = filtered.length === 0
+
   const counts = useMemo(() => {
     const list = query.data ?? []
     return {
@@ -62,6 +65,12 @@ export function DevicesPage() {
 
       <DataSourceBanner meta={query.meta} onRetry={query.reload} />
 
+      {query.softError ? (
+        <p className="refresh-note" role="status">
+          Refresh delayed — showing last known list.
+        </p>
+      ) : null}
+
       <div className="filters" role="tablist" aria-label="Device status filter">
         {filters.map((item) => (
           <button
@@ -87,9 +96,15 @@ export function DevicesPage() {
           isLoading={query.isLoading}
           error={query.error}
           data={filtered}
-          isEmpty={filtered.length === 0}
-          emptyTitle="No devices match"
-          emptyMessage="Try another status filter or refresh the list."
+          isEmpty={filteredEmpty}
+          emptyTitle={
+            fleetEmpty && filter === 'all' ? 'No devices yet' : 'No devices match'
+          }
+          emptyMessage={
+            fleetEmpty && filter === 'all'
+              ? 'Agent hosts appear here after telemetry syncs to Atlas.'
+              : 'Try another status filter or refresh the list.'
+          }
           onRetry={query.reload}
           loadingLabel="Loading devices…"
         >

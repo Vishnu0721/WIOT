@@ -98,7 +98,7 @@ export function SettingsPage() {
             <div className="webhook-info">
               <p>
                 On the Devices list, open a row’s ⋮ menu. Hover (or tap)
-                Webhook for Restart, RDP, OTA, and More (Shutdown, shell,
+                Webhook for Restart, RDP, OTA, and More (shell,
                 start process, free CPU). Use More → Actions for device detail
                 and running apps. OTA needs an HTTPS host the agent
                 allow-lists; RDP requires the agent to allow-list{' '}

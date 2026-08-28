@@ -569,25 +569,6 @@ export function DeviceActionsMenu({
               onClick={(event) => {
                 event.preventDefault()
                 event.stopPropagation()
-                askConfirm({
-                  title: 'Shut down',
-                  message:
-                    'The agent will schedule a full system shutdown. Continue?',
-                  input: { type: CommandType.Shutdown },
-                  resultTitle: 'Shut down',
-                })
-              }}
-            >
-              Shutdown
-            </button>
-            <button
-              type="button"
-              className="kebab__item"
-              role="menuitem"
-              disabled={menuBusy}
-              onClick={(event) => {
-                event.preventDefault()
-                event.stopPropagation()
                 openFormModal('shell')
               }}
             >
