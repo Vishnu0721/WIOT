@@ -34,7 +34,7 @@ def main() -> None:
     status, login = req(
         "POST",
         "/api/v1/auth/login",
-        {"email": "admin@wiot.app", "password": "wiot-demo"},
+        {"email": "admin@wiot.app", "password": "Admin@1233"},
     )
     assert status == 200 and login["ok"] is True, login
     token = login["data"]["token"]
@@ -157,7 +157,7 @@ def main() -> None:
     status, viewer_login = req(
         "POST",
         "/api/v1/auth/login",
-        {"email": "viewer@wiot.app", "password": "wiot-demo"},
+        {"email": "viewer@wiot.app", "password": "Viewer@123"},
     )
     assert status == 200, viewer_login
     vtoken = viewer_login["data"]["token"]

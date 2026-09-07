@@ -246,6 +246,12 @@ class MongoTelemetryReader:
             mapped = map_telemetry_doc_to_device(doc)
             if mapped is not None:
                 devices.append(mapped)
+        try:
+            from app.repositories.mongo.device_aliases import apply_aliases
+
+            devices = apply_aliases(devices, settings=self._settings)
+        except PyMongoError:
+            logger.exception("Could not apply portal device aliases")
         devices.sort(key=lambda d: d.name.lower())
         return devices
 
@@ -268,7 +274,19 @@ class MongoTelemetryReader:
             raise
         if not docs:
             return None
-        return map_telemetry_doc_to_device(docs[0])
+        mapped = map_telemetry_doc_to_device(docs[0])
+        if mapped is None:
+            return None
+        try:
+            from app.repositories.mongo.device_aliases import apply_alias, get_alias
+
+            label = get_alias(mapped.id, settings=self._settings)
+            if label:
+                return apply_alias(mapped, {mapped.id: label})
+            return mapped
+        except PyMongoError:
+            logger.exception("Could not apply portal device alias for %s", device_id)
+            return mapped
 
     def list_history(self, device_id: str, *, since: datetime) -> list[MetricSampleOut]:
         """Return metric samples since `since`.
@@ -302,32 +320,52 @@ class MongoTelemetryReader:
         return samples
 
     def rename_device(self, device_id: str, new_name: str) -> DeviceOut | None:
-        """Set device_name/hostname on all matching telemetry docs; return updated device."""
+        """Set portal display name only — never rewrite agent device_name/hostname."""
         label = new_name.strip()
         if not label:
             return None
-        collection = get_telemetry_collection(self._settings)
-        try:
-            result = collection.update_many(
-                _identity_filter(device_id),
-                {"$set": {"device_name": label, "hostname": label}},
-            )
-        except PyMongoError as exc:
-            logger.exception("Mongo rename_device failed: %s", exc)
-            raise
-        if result.matched_count == 0:
+        existing = self.get_device(device_id)
+        if existing is None:
             return None
-        # Identity may now be the new name (device_name preferred over device_id).
-        return self.get_device(label) or self.get_device(device_id)
+        from app.repositories.mongo.device_aliases import set_alias
+
+        # Key by stable inventory id (agent identity), not the display label.
+        set_alias(existing.id, label, settings=self._settings)
+        updated = self.get_device(existing.id)
+        if updated is None:
+            # Alias write succeeded; return optimistic view if re-read blips.
+            return existing.model_copy(update={"name": label})
+        return updated
 
     def delete_device(self, device_id: str) -> int:
-        """Remove all telemetry documents for this identity. Returns deleted count."""
+        """Remove telemetry for this identity and its portal display alias."""
+        caller = device_id.strip()
+        resolved = None
+        try:
+            resolved = self.get_device(caller) if caller else None
+        except PyMongoError:
+            resolved = None
+        stable_id = (resolved.id if resolved is not None else caller).strip()
+        if not caller and not stable_id:
+            return 0
+
         collection = get_telemetry_collection(self._settings)
         try:
-            result = collection.delete_many(_identity_filter(device_id))
+            # Caller key already matches device_name / device_id / hostname.
+            result = collection.delete_many(_identity_filter(caller or stable_id))
         except PyMongoError as exc:
             logger.exception("Mongo delete_device failed: %s", exc)
             raise
+
+        from app.repositories.mongo.device_aliases import delete_alias
+
+        for key in {stable_id, caller}:
+            if not key:
+                continue
+            try:
+                delete_alias(key, settings=self._settings)
+            except PyMongoError:
+                logger.exception("Could not delete portal alias for %s", key)
         return int(result.deleted_count)
 
     def get_running_apps(self, device_id: str) -> list[RunningAppOut]:

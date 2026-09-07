@@ -115,7 +115,7 @@ class DeviceOut(ApiModel):
 
 
 class DeviceUpdateIn(BaseModel):
-    """Admin rename — updates display identity fields on stored telemetry."""
+    """Admin rename — portal display name only; agent inventory id is unchanged."""
 
     name: str = Field(min_length=1, max_length=120)
 

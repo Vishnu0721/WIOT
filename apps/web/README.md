@@ -15,8 +15,8 @@ Open `http://127.0.0.1:5173` (prefer `127.0.0.1` over `localhost` with the Vite 
 
 ## Demo accounts
 
-- Admin: `admin@wiot.app` / `wiot-demo`
-- Viewer: `viewer@wiot.app` / `wiot-demo`
+- Admin: `admin@wiot.app` / `Admin@1233`
+- Viewer: `viewer@wiot.app` / `Viewer@123`
 
 ## Commands
 

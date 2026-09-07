@@ -58,6 +58,7 @@ WIOT/
 ├── services/realtime/     # Socket.IO gateway
 ├── scripts/               # start-api.ps1, start-realtime.ps1, smoke-all.ps1
 ├── docs/STABILITY.md      # Hardening notes and phase map
+├── docs/UNIFIED_WEB_PORTAL.md  # Client submission overview
 └── README.md              # this file
 ```
 
@@ -177,7 +178,7 @@ npm run dev
 
 Health: http://127.0.0.1:8010/health  
 
-The portal works without realtime (HTTP + 5s device-detail polling still updates data).
+The portal works without realtime (HTTP + **10s** device-detail polling still updates data).
 
 ### Step 4 — Start the portal
 
@@ -193,10 +194,13 @@ Open **http://127.0.0.1:5173**
 
 | Email | Password | Role | Display name |
 |-------|----------|------|--------------|
-| `admin@wiot.app` | `wiot-demo` | admin | Vishnu |
-| `viewer@wiot.app` | `wiot-demo` | viewer | Ram |
+| `admin@wiot.app` | `Admin@1233` | admin | Vishnu |
+| `viewer@wiot.app` | `Viewer@123` | viewer | Ram |
 
-With Mongo configured, users are stored in Atlas `portal_users` (seeded once when empty).
+With Mongo configured, users are stored in Atlas `portal_users` (seeded once when empty).  
+Accounts still on the old shared password `wiot-demo` are upgraded automatically on API start; if you already changed a password, it is left alone.
+
+Password field on the login page starts **empty** (type it, or use a password saved in the browser).
 
 ### Step 5 — Confirm live fleet
 
@@ -218,12 +222,14 @@ Or `GET /api/v1/diagnostics/fleet` with an admin JWT.
 | Feature | Location |
 |---------|----------|
 | Fleet list + filters | **Devices** |
-| Vitals, metric chart, running apps | **Device detail** (auto-refresh every **5s** while open) |
+| Vitals, metric chart, running apps | **Device detail** (auto-refresh every **10s** while open) |
+| Rename device (display name only) | **Devices** → ⋮ → Edit name |
 | Restart, OTA, RDP, shell, Free CPU | **Devices** → ⋮ → **Webhook** |
 | Process priority | **Device detail** → Running apps → **Set** |
 | Alerts | **Alerts** |
 | CEP rules | **Settings** (admin) |
-| Fleet Q&A assistant | Data-backed (devices/alerts), not a generative LLM |
+
+**Rename behavior:** Admin rename updates a portal display label only (`portal_device_aliases` in Atlas). The inventory **ID** stays the agent identity (`device_name` / hostname). Agents can upload repeatedly without creating duplicate rows. Do **not** confuse this with rewriting telemetry `device_name`.
 
 Running apps show **only what the agent uploaded** to Atlas — no portal default list. Legacy name-only process rows display without PID; full rows include CPU and RSS memory.
 
@@ -250,6 +256,7 @@ Running apps show **only what the agent uploaded** to Atlas — no portal defaul
 | `WIOT_SECRET_KEY` | JWT signing — **must match realtime** |
 | `WIOT_COMMAND_BACKEND_TOKEN` | Render admin token (server-side commands) |
 | `WIOT_WEBHOOK_AUTH_TOKEN` | Must match agent when webhook auth is enabled |
+| `WIOT_MONGODB_PORTAL_DEVICE_ALIASES_COLLECTION` | Default `portal_device_aliases` — admin display names |
 | `WIOT_DEMO_FLEET` | Default `false`. Set `true` only for offline demo devices (Build Server, …) |
 
 Full list: [`services/api/.env.example`](services/api/.env.example)
@@ -300,6 +307,8 @@ More detail: [`docs/STABILITY.md`](docs/STABILITY.md)
 | **Commands fail** | Missing Render token or device not enrolled | Set `WIOT_COMMAND_BACKEND_TOKEN` in `services/api/.env` |
 | **Realtime unreachable** | Gateway not running | Optional — portal still works over HTTP + polling |
 | **Unnamed device** rows | Agent missing `device_name` | Agent must send hostname as `device_name` on every upload |
+| **Duplicate device after rename** | Old bug rewrote agent `device_name` | Current builds rename via `portal_device_aliases` only. Remove the orphan row (⋮ → Remove). New renames stay stable. |
+| **Login fails after password change** | Still using `wiot-demo`, or API not restarted | Use `Admin@1233` / `Viewer@123`; restart API once so migration can run |
 | **Running apps empty** but count > 0 | Latest snapshot omitted process list, or name-only legacy shape | Check Atlas doc; agent should upload `{ name, pid, cpu_percent, memory_rss_mb }` objects |
 | **Apps capped at ~200** | Agent truncates upload array | Portal shows what agent stored; raise limit in agent collector |
 | **JWT / Socket.IO auth errors** after config change | `WIOT_SECRET_KEY` mismatch | Use same key in API and realtime `.env`; log in again |
@@ -311,7 +320,7 @@ More detail: [`docs/STABILITY.md`](docs/STABILITY.md)
 3. Add **`WIOT_COMMAND_BACKEND_TOKEN`** if using Render commands.
 4. `.\scripts\start-api.ps1` → confirm `/health`.
 5. `cd apps\web && npm install && npm run dev` → open **127.0.0.1:5173**.
-6. Log in as `admin@wiot.app` / `wiot-demo`.
+6. Log in as `admin@wiot.app` / `Admin@1233`.
 7. Devices list should match your agent fleet in Atlas.
 
 ### Intentional offline / demo mode
@@ -333,6 +342,7 @@ Do **not** enable these for production or client demos of live agents.
 | [`services/api/README.md`](services/api/README.md) | API endpoints and env |
 | [`services/api/docs/AGENT_API_CONTRACT.md`](services/api/docs/AGENT_API_CONTRACT.md) | Agent telemetry + command contract |
 | [`docs/STABILITY.md`](docs/STABILITY.md) | Hardening, phases, command delivery |
+| [`docs/UNIFIED_WEB_PORTAL.md`](docs/UNIFIED_WEB_PORTAL.md) | Client-facing portal overview |
 
 ---
 
@@ -342,11 +352,12 @@ Do **not** enable these for production or client demos of live agents.
 |------|--------|
 | Portal UI + live API default | Done |
 | Atlas device / metrics / running apps reads | Done |
-| Device detail 5s HTTP poll | Done |
+| Device detail 10s HTTP poll | Done |
+| Admin rename (display name only; stable agent ID) | Done |
 | Threshold alerts + CEP UI | Done |
 | Realtime Socket.IO | Done (optional) |
 | Commands (restart, OTA, RDP, process control) | Done |
 | Render command backend proxy | Done |
 | Durable users (`portal_users`) | Done when Mongo is set |
 | No dummy fleet on fresh clone (by default) | Done |
-| Generative LLM assistant | Out of scope (data-backed Q&A only) |
+| Generative LLM assistant | Out of scope |

@@ -53,7 +53,7 @@ def main() -> None:
 
     login = client.post(
         "/api/v1/auth/login",
-        json={"email": "admin@wiot.app", "password": "wiot-demo"},
+        json={"email": "admin@wiot.app", "password": "Admin@1233"},
     )
     assert login.status_code == 200 and login.json()["ok"] is True, login.text
     token = login.json()["data"]["token"]
@@ -93,7 +93,7 @@ def main() -> None:
 
     viewer = client.post(
         "/api/v1/auth/login",
-        json={"email": "viewer@wiot.app", "password": "wiot-demo"},
+        json={"email": "viewer@wiot.app", "password": "Viewer@123"},
     )
     assert viewer.status_code == 200
     vauth = {"Authorization": f"Bearer {viewer.json()['data']['token']}"}

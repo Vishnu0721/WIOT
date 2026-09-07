@@ -44,8 +44,8 @@ uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 
 | Email | Password | Role | Display name |
 |-------|----------|------|--------------|
-| `admin@wiot.app` | `wiot-demo` | admin | Vishnu |
-| `viewer@wiot.app` | `wiot-demo` | viewer | Ram |
+| `admin@wiot.app` | `Admin@1233` | admin | Vishnu |
+| `viewer@wiot.app` | `Viewer@123` | viewer | Ram |
 
 Portal demo agent key (batch ingest only): `X-API-Key: wiot-agent-dev-key`
 

@@ -157,27 +157,16 @@ class DeviceService:
                     f'Device "{device_id}" was not found.',
                     status_code=404,
                 )
-            # Keep alert rows aligned with the new portal identity when the key changes.
-            if updated.id != device_id:
-                try:
-                    from app.repositories.mongo.client import get_alerts_collection
+            # Display name only — inventory id stays the agent identity.
+            try:
+                from app.repositories.mongo.client import get_alerts_collection
 
-                    get_alerts_collection(self._settings).update_many(
-                        {"deviceId": device_id},
-                        {"$set": {"deviceId": updated.id, "deviceName": label}},
-                    )
-                except PyMongoError:
-                    pass
-            else:
-                try:
-                    from app.repositories.mongo.client import get_alerts_collection
-
-                    get_alerts_collection(self._settings).update_many(
-                        {"deviceId": device_id},
-                        {"$set": {"deviceName": label}},
-                    )
-                except PyMongoError:
-                    pass
+                get_alerts_collection(self._settings).update_many(
+                    {"deviceId": updated.id},
+                    {"$set": {"deviceName": label}},
+                )
+            except PyMongoError:
+                pass
             self._refresh_device_cache()
             return updated
 
@@ -208,9 +197,9 @@ class DeviceService:
                         f'Device "{device_id}" was not found.',
                         status_code=404,
                     )
-                deleted_telemetry = self._mongo.delete_device(device_id)
+                deleted_telemetry = self._mongo.delete_device(existing.id)
                 deleted_alerts = MongoAlertRepository(self._settings).delete_for_device(
-                    device_id
+                    existing.id
                 )
             except PyMongoError as exc:
                 raise AppError(
@@ -220,7 +209,7 @@ class DeviceService:
                 ) from exc
             self._refresh_device_cache()
             return DeviceDeleteOut(
-                deviceId=device_id,
+                deviceId=existing.id,
                 deletedTelemetry=deleted_telemetry,
                 deletedAlerts=deleted_alerts,
             )

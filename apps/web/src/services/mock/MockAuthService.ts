@@ -6,7 +6,7 @@ import {
   type ServiceResponse,
 } from '@/domain/types'
 import type { IAuthService } from '@/services/interfaces'
-import { delay, MOCK_PASSWORD, mockUsers } from '@/services/mock/data'
+import { delay, MOCK_PASSWORDS, mockUsers } from '@/services/mock/data'
 
 const SESSION_KEY = 'wiot.auth.session'
 
@@ -80,7 +80,7 @@ export class MockAuthService implements IAuthService {
     const email = credentials.email.trim().toLowerCase()
     const user = mockUsers.find((entry) => entry.email === email)
 
-    if (!user || credentials.password !== MOCK_PASSWORD) {
+    if (!user || credentials.password !== MOCK_PASSWORDS[email]) {
       return fail('AUTH_INVALID', 'Invalid email or password.')
     }
 

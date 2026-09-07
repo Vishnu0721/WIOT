@@ -75,7 +75,6 @@ export class MockDeviceService implements IDeviceService {
     const updated: Device = {
       ...mockDevices[index],
       name: label,
-      hostname: label,
     }
     mockDevices[index] = updated
     return ok(updated)

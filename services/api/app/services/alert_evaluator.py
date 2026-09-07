@@ -55,8 +55,8 @@ def _metric_value(device: DeviceOut, metric: CepMetric, now: datetime) -> float:
 
 
 def _device_display_name(device: DeviceOut) -> str:
-    """Prefer a human hostname over WIOT-/UUID technical ids."""
-    for candidate in (device.hostname, device.name):
+    """Prefer portal display name (alias), then agent hostname; skip raw UUIDs."""
+    for candidate in (device.name, device.hostname):
         text = (candidate or "").strip()
         if not text:
             continue

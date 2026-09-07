@@ -43,6 +43,8 @@ class Settings(BaseSettings):
     mongodb_devices_collection: str = "devices"
     mongodb_portal_commands_collection: str = "portal_commands"
     mongodb_portal_users_collection: str = "portal_users"
+    # Portal-only display names (never overwrite agent device_name / hostname)
+    mongodb_portal_device_aliases_collection: str = "portal_device_aliases"
     webhook_auth_token: str = ""
     agent_webhook_timeout_seconds: float = Field(default=20.0, ge=2.0, le=60.0)
     # queue = store pending for agent poll (default); webhook = push and fail HTTP if unreachable
@@ -124,6 +126,13 @@ class Settings(BaseSettings):
     def resolved_mongodb_portal_users_collection(self) -> str:
         """Portal-owned durable users — seed demo accounts once when empty."""
         return (self.mongodb_portal_users_collection or "portal_users").strip()
+
+    @property
+    def resolved_mongodb_portal_device_aliases_collection(self) -> str:
+        """Portal display-name overrides keyed by stable agent inventory id."""
+        return (
+            self.mongodb_portal_device_aliases_collection or "portal_device_aliases"
+        ).strip()
 
     @property
     def resolved_webhook_auth_token(self) -> str:

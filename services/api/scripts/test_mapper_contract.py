@@ -133,6 +133,15 @@ def main() -> int:
     assert doc_includes_apps_snapshot({"cpu_percent": 1}) is False
     assert map_doc_to_running_apps({"running_applications": []}) == []
 
+    # Portal rename overlays display name only — inventory id stays agent key.
+    from app.repositories.mongo.device_aliases import apply_alias
+
+    assert mapped_named is not None
+    aliased = apply_alias(mapped_named, {"TEAMMATE-LAPTOP": "Lab PC"})
+    assert aliased.id == "TEAMMATE-LAPTOP"
+    assert aliased.name == "Lab PC"
+    assert aliased.hostname == "TEAMMATE-LAPTOP"
+
     print("mapper contract ok")
     return 0
 

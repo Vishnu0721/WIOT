@@ -39,7 +39,7 @@ def main() -> int:
     try:
         login = _post_json(
             "/api/v1/auth/login",
-            {"email": "admin@wiot.app", "password": "wiot-demo"},
+            {"email": "admin@wiot.app", "password": "Admin@1233"},
         )
     except urllib.error.URLError as exc:
         print(f"API unreachable at {BASE}: {exc}", file=sys.stderr)

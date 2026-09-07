@@ -33,7 +33,7 @@ import {
   DeviceStatus,
   UserRole,
 } from '../src/domain/types.ts'
-import { MOCK_PASSWORD } from '../src/services/mock/data.ts'
+import { MOCK_PASSWORDS } from '../src/services/mock/data.ts'
 
 async function main() {
   const sampleDevices = [
@@ -165,7 +165,7 @@ async function main() {
 
   const adminLogin = await services.auth.login({
     email: 'admin@wiot.app',
-    password: MOCK_PASSWORD,
+    password: MOCK_PASSWORDS['admin@wiot.app'],
   })
   assert.equal(adminLogin.ok, true)
   if (adminLogin.ok) {
@@ -182,7 +182,7 @@ async function main() {
 
   const viewerLogin = await services.auth.login({
     email: 'viewer@wiot.app',
-    password: MOCK_PASSWORD,
+    password: MOCK_PASSWORDS['viewer@wiot.app'],
   })
   assert.equal(viewerLogin.ok, true)
   if (viewerLogin.ok) {

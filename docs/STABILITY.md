@@ -68,7 +68,7 @@
 - With Mongo configured, users live in **`portal_users`** (seeded once with admin/viewer when empty)
 - Without Mongo, users stay in the in-memory demo seed (reset on API restart)
 - Keep **`WIOT_SECRET_KEY` identical** on API and realtime — changing it invalidates all JWTs / Socket.IO sessions
-- Demo password remains `wiot-demo` for seeded accounts only; existing Mongo rows are never overwritten by seed
+- Demo passwords: `Admin@1233` (admin) / `Viewer@123` (viewer) for seeded accounts; existing Mongo rows are only upgraded from the old shared `wiot-demo` password and never overwritten if the client already changed them
 
 ## Command history (Phase 1)
 - With Mongo configured, commands are stored in `portal_commands` (portal-owned; separate from osagent `commands`)

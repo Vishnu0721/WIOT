@@ -18,7 +18,7 @@ from app.config import Settings, get_settings
 from app.repositories.interfaces import IUserRepository, UserRecord
 from app.repositories.mongo.client import get_portal_users_collection
 from app.schemas import UserOut, UserRole
-from app.security.passwords import hash_password
+from app.security.passwords import hash_password, verify_password
 
 logger = logging.getLogger("wiot.api.mongo.users")
 
@@ -53,6 +53,17 @@ _DEMO_PLACEHOLDER_NAMES: tuple[tuple[str, str, str], ...] = (
     ("viewer@wiot.app", "Vera Viewer", "Ram"),
 )
 
+# One-time migrate only while the account still uses the old shared demo password.
+_DEMO_PASSWORD_MIGRATIONS: tuple[tuple[str, str, str], ...] = (
+    ("admin@wiot.app", "wiot-demo", "Admin@1233"),
+    ("viewer@wiot.app", "wiot-demo", "Viewer@123"),
+)
+
+_DEMO_PASSWORDS: dict[str, str] = {
+    "admin@wiot.app": "Admin@1233",
+    "viewer@wiot.app": "Viewer@123",
+}
+
 
 def _align_demo_placeholder_names(collection: Any) -> None:
     """Rename leftover demo placeholders only — never other emails or custom names."""
@@ -70,8 +81,42 @@ def _align_demo_placeholder_names(collection: Any) -> None:
             )
 
 
+def _align_demo_passwords(collection: Any) -> None:
+    """Upgrade demo accounts still on wiot-demo; skip if client already changed them."""
+    for email, old_password, new_password in _DEMO_PASSWORD_MIGRATIONS:
+        try:
+            doc = collection.find_one({"email": email})
+            if doc is None:
+                doc = collection.find_one(
+                    {"email": {"$regex": f"^{email}$", "$options": "i"}}
+                )
+            if doc is None:
+                continue
+            current_hash = str(
+                doc.get("passwordHash") or doc.get("password_hash") or ""
+            )
+            if not current_hash:
+                continue
+            if not verify_password(old_password, current_hash):
+                continue
+            result = collection.update_one(
+                {"_id": doc["_id"]},
+                {"$set": {"passwordHash": hash_password(new_password)}},
+            )
+            if result.modified_count:
+                logger.info("Migrated demo password for %s", email)
+        except PyMongoError:
+            logger.warning(
+                "Could not migrate demo password for %s", email, exc_info=True
+            )
+        except Exception:
+            # verify_password can raise on corrupt hashes — leave the row alone.
+            logger.warning(
+                "Could not verify demo password for %s", email, exc_info=True
+            )
+
+
 def _demo_users() -> list[UserRecord]:
-    password_hash = hash_password("wiot-demo")
     return [
         UserRecord(
             id="user-admin",
@@ -79,7 +124,7 @@ def _demo_users() -> list[UserRecord]:
             displayName="Vishnu",
             role=UserRole.ADMIN,
             createdAt=datetime(2026, 1, 10, 9, 0, tzinfo=timezone.utc),
-            passwordHash=password_hash,
+            passwordHash=hash_password(_DEMO_PASSWORDS["admin@wiot.app"]),
         ),
         UserRecord(
             id="user-viewer",
@@ -87,7 +132,7 @@ def _demo_users() -> list[UserRecord]:
             displayName="Ram",
             role=UserRole.VIEWER,
             createdAt=datetime(2026, 2, 14, 11, 30, tzinfo=timezone.utc),
-            passwordHash=password_hash,
+            passwordHash=hash_password(_DEMO_PASSWORDS["viewer@wiot.app"]),
         ),
     ]
 
@@ -126,6 +171,7 @@ class MongoUserRepository(IUserRepository):
                 )
             else:
                 _align_demo_placeholder_names(collection)
+                _align_demo_passwords(collection)
             _seeded_for.add(key)
 
     def list_users(self) -> list[UserOut]:

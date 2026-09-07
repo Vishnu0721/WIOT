@@ -157,6 +157,14 @@ def get_portal_users_collection(settings: Settings) -> Collection:
     ]
 
 
+def get_portal_device_aliases_collection(settings: Settings) -> Collection:
+    """Portal display names for fleet devices (stable id → label)."""
+    client = get_mongo_client(settings)
+    return client[settings.resolved_mongodb_database][
+        settings.resolved_mongodb_portal_device_aliases_collection
+    ]
+
+
 def ping_mongo(settings: Settings, *, timeout_ms: int = 8000) -> bool:
     """Best-effort reachability check. Use a short timeout_ms for /health."""
     if not is_mongo_configured(settings):

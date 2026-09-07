@@ -104,7 +104,7 @@ class MemoryDeviceRepository(IDeviceRepository):
             device = self._devices.get(device_id)
             if device is None:
                 return None
-            updated = device.model_copy(update={"name": label, "hostname": label})
+            updated = device.model_copy(update={"name": label})
             self._devices[device_id] = updated
             return updated
 
@@ -286,7 +286,6 @@ def seed_memory_uow(
 ) -> None:
     """Seed demo users always; seed fake devices/alerts only when opted in."""
     now = utcnow()
-    password_hash = hash_password("wiot-demo")
 
     uow.users.seed(
         [
@@ -296,7 +295,7 @@ def seed_memory_uow(
                 displayName="Vishnu",
                 role=UserRole.ADMIN,
                 createdAt=datetime(2026, 1, 10, 9, 0, tzinfo=timezone.utc),
-                password_hash=password_hash,
+                password_hash=hash_password("Admin@1233"),
             ),
             UserRecord(
                 id="user-viewer",
@@ -304,7 +303,7 @@ def seed_memory_uow(
                 displayName="Ram",
                 role=UserRole.VIEWER,
                 createdAt=datetime(2026, 2, 14, 11, 30, tzinfo=timezone.utc),
-                password_hash=password_hash,
+                password_hash=hash_password("Viewer@123"),
             ),
         ]
     )

@@ -36,7 +36,7 @@ async function main() {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       email: 'admin@wiot.app',
-      password: 'wiot-demo',
+      password: 'Admin@1233',
     }),
   })
   if (!login.body?.ok) {

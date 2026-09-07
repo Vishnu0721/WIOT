@@ -11,7 +11,10 @@ import {
   type User,
 } from '@/domain/types'
 
-export const MOCK_PASSWORD = 'wiot-demo'
+export const MOCK_PASSWORDS: Record<string, string> = {
+  'admin@wiot.app': 'Admin@1233',
+  'viewer@wiot.app': 'Viewer@123',
+}
 
 export const mockUsers: User[] = [
   {

@@ -7,7 +7,7 @@ export function LoginPage() {
   const navigate = useNavigate()
   const location = useLocation()
   const [email, setEmail] = useState('admin@wiot.app')
-  const [password, setPassword] = useState('wiot-demo')
+  const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
 
@@ -35,8 +35,14 @@ export function LoginPage() {
     event.preventDefault()
     setError(null)
 
-    const trimmedEmail = email.trim()
-    if (!trimmedEmail || !password) {
+    // Read from the DOM so browser password managers still work when React
+    // state was empty (autofill may not fire onChange on every browser).
+    const form = event.currentTarget
+    const formData = new FormData(form)
+    const trimmedEmail = String(formData.get('email') ?? email).trim()
+    const submittedPassword = String(formData.get('password') ?? password)
+
+    if (!trimmedEmail || !submittedPassword) {
       setError('Email and password are required.')
       return
     }
@@ -46,8 +52,13 @@ export function LoginPage() {
       return
     }
 
+    setEmail(trimmedEmail)
+    setPassword(submittedPassword)
     setSubmitting(true)
-    const message = await login({ email: trimmedEmail, password })
+    const message = await login({
+      email: trimmedEmail,
+      password: submittedPassword,
+    })
     setSubmitting(false)
 
     if (message) {
@@ -118,8 +129,9 @@ export function LoginPage() {
         </form>
 
         <p className="auth-hint">
-          Demo accounts: <code>admin@wiot.app</code> or{' '}
-          <code>viewer@wiot.app</code> / <code>wiot-demo</code>
+          Demo accounts: <code>admin@wiot.app</code> / <code>Admin@1233</code>
+          {' · '}
+          <code>viewer@wiot.app</code> / <code>Viewer@123</code>
         </p>
       </div>
     </div>
