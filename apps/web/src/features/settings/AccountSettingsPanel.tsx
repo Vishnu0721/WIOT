@@ -18,7 +18,7 @@ function profileInitial(displayName: string): string {
   return trimmed.slice(0, 1).toUpperCase()
 }
 
-type AccountSection = 'profile' | 'admin-email' | 'password' | 'branding'
+export type AccountSection = 'profile' | 'admin-email' | 'password' | 'branding'
 
 interface AccountSettingsPanelProps {
   section: AccountSection
@@ -297,7 +297,7 @@ export function AccountSettingsPanel({ section }: AccountSettingsPanelProps) {
                     Remove photo
                   </button>
                 ) : (
-                  <p className="settings-hint">PNG, JPG, or WebP � max ~250KB</p>
+                  <p className="settings-hint">PNG, JPG, or WebP - max ~250KB</p>
                 )}
               </div>
             </div>
@@ -343,7 +343,7 @@ export function AccountSettingsPanel({ section }: AccountSettingsPanelProps) {
             </div>
           ) : null}
           <button className="btn btn--primary" type="submit" disabled={profileBusy}>
-            {profileBusy ? 'Saving�' : 'Save profile'}
+            {profileBusy ? 'Saving...' : 'Save profile'}
           </button>
         </form>
       </section>
@@ -389,7 +389,7 @@ export function AccountSettingsPanel({ section }: AccountSettingsPanelProps) {
                 type="submit"
                 disabled={emailBusy}
               >
-                {emailBusy ? 'Sending�' : 'Send verification code'}
+                {emailBusy ? 'Sending...' : 'Send verification code'}
               </button>
             </form>
           ) : (
@@ -423,7 +423,7 @@ export function AccountSettingsPanel({ section }: AccountSettingsPanelProps) {
                   type="submit"
                   disabled={emailBusy}
                 >
-                  {emailBusy ? 'Verifying�' : 'Verify and sign out'}
+                  {emailBusy ? 'Verifying...' : 'Verify and sign out'}
                 </button>
                 <button
                   type="button"
@@ -513,7 +513,7 @@ export function AccountSettingsPanel({ section }: AccountSettingsPanelProps) {
             </div>
           ) : null}
           <button className="btn btn--primary" type="submit" disabled={pwdBusy}>
-            {pwdBusy ? 'Updating�' : 'Update password'}
+            {pwdBusy ? 'Updating...' : 'Update password'}
           </button>
         </form>
       </section>
@@ -598,7 +598,7 @@ export function AccountSettingsPanel({ section }: AccountSettingsPanelProps) {
               type="submit"
               disabled={brandBusy || !brandLoaded}
             >
-              {brandBusy ? 'Saving�' : 'Save branding'}
+              {brandBusy ? 'Saving...' : 'Save branding'}
             </button>
           </form>
         </section>

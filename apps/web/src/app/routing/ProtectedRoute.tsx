@@ -24,7 +24,7 @@ export function ProtectedRoute() {
     location.pathname !== '/settings' &&
     !location.pathname.startsWith('/settings/')
   ) {
-    return <Navigate to="/settings" replace />
+    return <Navigate to="/settings#settings-password" replace />
   }
 
   return <Outlet />
@@ -43,5 +43,3 @@ export function RoleGate({ roles, children, fallback = null }: RoleGateProps) {
   }
   return <>{children}</>
 }
-
-export { UserRole }

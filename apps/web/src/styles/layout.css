@@ -7,15 +7,27 @@
   overflow-x: clip;
 }
 
+html {
+  /* Keep headings from landing under the sticky shell header while scrolling. */
+  scroll-padding-top: calc(var(--header-height) + 0.75rem);
+}
+
 .shell__header {
   position: sticky;
   top: 0;
   z-index: 20;
   display: flex;
   justify-content: center;
-  background: rgb(255 255 255 / 0.92);
+  background: rgb(255 255 255 / 0.94);
   border-bottom: 1px solid var(--color-border);
-  backdrop-filter: blur(10px);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .shell__header {
+    background: #fff;
+  }
 }
 
 .shell__header-inner {
@@ -350,7 +362,7 @@
 .shell__main {
   min-width: 0;
   max-width: 100%;
-  padding: var(--space-5) 0 var(--space-8);
+  padding: var(--space-6) 0 var(--space-8);
   background:
     radial-gradient(1200px 420px at 8% -10%, rgb(37 99 235 / 0.07), transparent 55%),
     radial-gradient(900px 380px at 92% 0%, rgb(16 185 129 / 0.05), transparent 50%),

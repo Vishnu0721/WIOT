@@ -95,6 +95,56 @@ function RevealSection({
   )
 }
 
+function FlowIcon({ kind }: { kind: 'agent' | 'atlas' | 'api' | 'browser' }) {
+  const common = {
+    className: 'home-flow__svg',
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 1.75,
+    strokeLinecap: 'round' as const,
+    strokeLinejoin: 'round' as const,
+    'aria-hidden': true as const,
+    focusable: false as const,
+  }
+
+  if (kind === 'agent') {
+    return (
+      <svg {...common}>
+        <rect x="3.5" y="4.5" width="17" height="12" rx="2" />
+        <path d="M8 20h8" />
+        <path d="M12 16.5V20" />
+        <path d="M8 9h3.5M8 12h8" />
+      </svg>
+    )
+  }
+  if (kind === 'atlas') {
+    return (
+      <svg {...common}>
+        <ellipse cx="12" cy="7" rx="7" ry="3" />
+        <path d="M5 7v5c0 1.66 3.13 3 7 3s7-1.34 7-3V7" />
+        <path d="M5 12v5c0 1.66 3.13 3 7 3s7-1.34 7-3v-5" />
+      </svg>
+    )
+  }
+  if (kind === 'api') {
+    return (
+      <svg {...common}>
+        <rect x="4" y="3.5" width="16" height="17" rx="2" />
+        <path d="M8 8h8M8 12h8M8 16h5" />
+      </svg>
+    )
+  }
+  return (
+    <svg {...common}>
+      <rect x="3" y="5" width="18" height="12" rx="2" />
+      <path d="M8 20h8" />
+      <path d="M12 17v3" />
+      <circle cx="12" cy="11" r="2.25" />
+    </svg>
+  )
+}
+
 export function HomePage() {
   const { isAuthenticated, isLoading } = useAuth()
   const health = usePortalHealth()
@@ -142,10 +192,10 @@ export function HomePage() {
             {healthLabel}
           </p>
           <Link className="home-nav__link" to="/login">
-            Log in
+            Sign in
           </Link>
           <Link className="home-nav__cta" to="/register">
-            Sign up
+            Create account
           </Link>
         </nav>
       </header>
@@ -190,18 +240,30 @@ export function HomePage() {
           </p>
           <ol className="home-flow">
             <li>
+              <span className="home-flow__icon home-flow__icon--agent" aria-hidden="true">
+                <FlowIcon kind="agent" />
+              </span>
               <strong>OS agent</strong>
               <span>Collects vitals, processes, and network on each device</span>
             </li>
             <li>
+              <span className="home-flow__icon home-flow__icon--atlas" aria-hidden="true">
+                <FlowIcon kind="atlas" />
+              </span>
               <strong>MongoDB Atlas</strong>
               <span>Stores telemetry as the shared system of record</span>
             </li>
             <li>
+              <span className="home-flow__icon home-flow__icon--api" aria-hidden="true">
+                <FlowIcon kind="api" />
+              </span>
               <strong>Portal API</strong>
               <span>Authenticates operators and maps fleet reads + commands</span>
             </li>
             <li>
+              <span className="home-flow__icon home-flow__icon--browser" aria-hidden="true">
+                <FlowIcon kind="browser" />
+              </span>
               <strong>Browser</strong>
               <span>Shows live inventory with auto-refresh on device detail</span>
             </li>
@@ -242,12 +304,13 @@ export function HomePage() {
           className="home-section--muted"
           labelledBy="sec-title"
         >
-          <div className="home-section__inner">
+          <div className="home-security">
+            <p className="home-security__eyebrow">Security &amp; access</p>
             <h2 id="sec-title">Security model</h2>
             <p className="home-section__lead">
               Secrets stay on the server. Roles keep viewers read-only.
             </p>
-            <ul className="home-plain-list">
+            <ul className="home-check-list">
               <li>JWT sessions for browser ↔ Portal API</li>
               <li>Command backend token only in API environment — never in Vite</li>
               <li>Admin / Viewer role gates for commands, CEP, and user list</li>
@@ -281,8 +344,8 @@ export function HomePage() {
           <span>Unified Web Portal</span>
         </div>
         <span className="home-footer__links">
-          <Link to="/login">Log in</Link>
-          <Link to="/register">Sign up</Link>
+          <Link to="/login">Sign in</Link>
+          <Link to="/register">Create account</Link>
         </span>
         <p className="home-footer__copy">© 2026 wIoT. All rights reserved.</p>
       </footer>

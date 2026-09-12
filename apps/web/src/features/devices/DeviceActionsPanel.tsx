@@ -18,8 +18,6 @@ import { useAuth } from '@/app/providers/useAuth'
 import { useServices } from '@/app/providers/useServices'
 import { useDeviceActionOverrides } from '@/shared/hooks/useDeviceActionOverrides'
 import { queueDeviceCommand } from '@/shared/lib/queueDeviceCommand'
-import { formatPlatform, formatRelativeTime } from '@/shared/lib/format'
-import { StatusBadge } from '@/shared/ui/Badges'
 import {
   ConfirmCommandModal,
   FreeCpuModal,
@@ -132,6 +130,7 @@ function DeviceActionsBody({
     null,
   )
   const [cmdBusy, setCmdBusy] = useState(false)
+  const [tab, setTab] = useState<'actions' | 'links'>('actions')
   const menuBusy = busy || cmdBusy
 
   useEffect(() => {
@@ -190,114 +189,140 @@ function DeviceActionsBody({
       role="region"
       aria-label={`Commands for ${device.name}`}
     >
-      <div className="dap__snapshot">
-        <div className="dap__snapshot-head">
-          <StatusBadge status={device.status} />
-          <span className="dap__snapshot-meta">
-            {formatPlatform(device.platform)} · last seen{' '}
-            {formatRelativeTime(device.lastSeenAt)}
-          </span>
-        </div>
-        <dl className="dap__vitals">
-          <div>
-            <dt>CPU</dt>
-            <dd>{device.vitals.cpuPercent}%</dd>
-          </div>
-          <div>
-            <dt>Memory</dt>
-            <dd>{device.vitals.memoryPercent}%</dd>
-          </div>
-          <div>
-            <dt>Network</dt>
-            <dd>{device.vitals.networkLatencyMs} ms</dd>
-          </div>
-          <div>
-            <dt>Apps</dt>
-            <dd>{device.vitals.runningAppCount}</dd>
-          </div>
-        </dl>
+      <div className="dap__tabs" role="tablist" aria-label="Device panel">
+        <button
+          type="button"
+          role="tab"
+          id={`dap-tab-actions-${device.id}`}
+          aria-selected={tab === 'actions'}
+          aria-controls={`dap-panel-actions-${device.id}`}
+          className={`dap__tab${tab === 'actions' ? ' is-active' : ''}`}
+          onClick={() => setTab('actions')}
+        >
+          Quick actions
+        </button>
+        <button
+          type="button"
+          role="tab"
+          id={`dap-tab-links-${device.id}`}
+          aria-selected={tab === 'links'}
+          aria-controls={`dap-panel-links-${device.id}`}
+          className={`dap__tab${tab === 'links' ? ' is-active' : ''}`}
+          onClick={() => setTab('links')}
+        >
+          Device links
+        </button>
       </div>
 
-      {actions.length > 0 ? (
-        <div className="dap__commands">
-          {actions.map((action) => (
-            <button
-              key={action.id}
-              type="button"
-              className={`dap__btn dap__btn--cmd dap__btn--${action.icon ?? 'default'}`}
-              disabled={menuBusy}
-              onClick={() => runAction(action)}
-            >
-              {action.label}
-            </button>
-          ))}
+      {tab === 'actions' ? (
+        <div
+          id={`dap-panel-actions-${device.id}`}
+          role="tabpanel"
+          aria-labelledby={`dap-tab-actions-${device.id}`}
+          className="dap__tabpanel"
+        >
+          <div className="dap__meta-row">
+            <span className="dap__meta-chip">
+              Apps running{' '}
+              <strong>{device.vitals.runningAppCount}</strong>
+            </span>
+          </div>
+
+          {actions.length > 0 ? (
+            <div className="dap__section">
+              <p className="dap__section-label">System control</p>
+              <div className="dap__commands">
+                {actions.map((action) => (
+                  <button
+                    key={action.id}
+                    type="button"
+                    className={`dap__btn dap__btn--cmd dap__btn--${action.icon ?? 'default'}`}
+                    disabled={menuBusy}
+                    onClick={() => runAction(action)}
+                  >
+                    {action.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <p className="dap__hint" role="status">
+              {role === UserRole.Admin
+                ? 'No commands available for this device’s platform or capabilities.'
+                : 'Command buttons are available to admins. Open Device links for charts or alerts.'}
+            </p>
+          )}
+
+          {canManage ? (
+            <div className="dap__section dap__section--danger">
+              <p className="dap__section-label">Device</p>
+              <button
+                type="button"
+                className="dap__btn dap__btn--danger-soft"
+                disabled={menuBusy}
+                onClick={onDelete}
+              >
+                Remove device
+              </button>
+            </div>
+          ) : null}
         </div>
       ) : (
-        <p className="dap__hint" role="status">
-          {role === UserRole.Admin
-            ? 'No commands available for this device’s platform or capabilities.'
-            : 'Command buttons are available to admins. You can still open charts or alerts below.'}
-        </p>
+        <div
+          id={`dap-panel-links-${device.id}`}
+          role="tabpanel"
+          aria-labelledby={`dap-tab-links-${device.id}`}
+          className="dap__tabpanel"
+        >
+          <div className="dap__section">
+            <p className="dap__section-label">Navigate</p>
+            <div className="dap__secondary">
+              {canManage ? (
+                <button
+                  type="button"
+                  className="dap__link"
+                  disabled={menuBusy}
+                  onClick={onEdit}
+                >
+                  Rename
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="dap__link"
+                disabled={menuBusy}
+                onClick={() =>
+                  navigate(`/devices/${encodeURIComponent(device.id)}`)
+                }
+              >
+                Charts &amp; apps
+              </button>
+              <button
+                type="button"
+                className="dap__link"
+                disabled={menuBusy}
+                onClick={() => navigate('/alerts')}
+              >
+                Alerts
+              </button>
+              {canManage ? (
+                <button
+                  type="button"
+                  className="dap__link"
+                  disabled={menuBusy}
+                  onClick={() =>
+                    navigate(
+                      `/devices/${encodeURIComponent(device.id)}/webhook`,
+                    )
+                  }
+                >
+                  Advanced commands
+                </button>
+              ) : null}
+            </div>
+          </div>
+        </div>
       )}
-
-      <div className="dap__secondary">
-        {canManage ? (
-          <>
-            <button
-              type="button"
-              className="dap__btn dap__btn--ghost"
-              disabled={menuBusy}
-              onClick={onEdit}
-            >
-              Rename
-            </button>
-            <button
-              type="button"
-              className="dap__btn dap__btn--danger"
-              disabled={menuBusy}
-              onClick={onDelete}
-            >
-              Remove
-            </button>
-          </>
-        ) : null}
-        <button
-          type="button"
-          className="dap__btn dap__btn--ghost"
-          disabled={menuBusy}
-          onClick={() =>
-            navigate(`/devices/${encodeURIComponent(device.id)}`)
-          }
-        >
-          Charts &amp; apps
-        </button>
-        <button
-          type="button"
-          className="dap__btn dap__btn--ghost"
-          disabled={menuBusy}
-          onClick={() => navigate('/alerts')}
-        >
-          Alerts
-        </button>
-        {canManage ? (
-          <button
-            type="button"
-            className="dap__btn dap__btn--ghost"
-            disabled={menuBusy}
-            onClick={() =>
-              navigate(
-                `/devices/${encodeURIComponent(device.id)}/webhook`,
-              )
-            }
-          >
-            Advanced commands
-          </button>
-        ) : null}
-      </div>
-      <p className="dap__footnote">
-        Day-to-day commands stay on this Devices screen. Charts and advanced
-        webhook tools open only when you need them.
-      </p>
 
       {pendingConfirm ? (
         <ConfirmCommandModal

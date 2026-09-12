@@ -6,27 +6,31 @@ import { useAsyncResource } from '@/shared/hooks/useAsyncResource'
 import { AsyncBoundary } from '@/shared/ui/AsyncBoundary'
 import { PageHeader } from '@/shared/ui/PageHeader'
 import { BackToDevices } from '@/shared/ui/BackToDevices'
-import { AccountSettingsPanel } from '@/features/settings/AccountSettingsPanel'
+import {
+  AccountSettingsPanel,
+  type AccountSection,
+} from '@/features/settings/AccountSettingsPanel'
 import { CepRulesPanel } from '@/features/settings/CepRulesPanel'
 import { DeviceActionsCatalogPanel } from '@/features/settings/DeviceActionsCatalogPanel'
 import { UserDirectory } from '@/features/settings/UserDirectory'
 
 type SettingsSection =
-  | 'profile'
-  | 'admin-email'
-  | 'password'
-  | 'branding'
+  | AccountSection
   | 'users'
   | 'cep'
   | 'actions'
   | 'ops'
 
-const ACCOUNT_SECTIONS: SettingsSection[] = [
+const ACCOUNT_SECTIONS = [
   'profile',
   'admin-email',
   'password',
   'branding',
-]
+] as const satisfies readonly AccountSection[]
+
+function isAccountSection(section: SettingsSection): section is AccountSection {
+  return (ACCOUNT_SECTIONS as readonly string[]).includes(section)
+}
 
 function parseSection(hash: string, isAdmin: boolean): SettingsSection {
   const raw = hash.replace(/^#/, '').replace(/^settings-/, '')
@@ -48,8 +52,15 @@ function parseSection(hash: string, isAdmin: boolean): SettingsSection {
   return 'profile'
 }
 
+function syncHash(section: SettingsSection) {
+  const hash = `#settings-${section}`
+  if (window.location.hash !== hash) {
+    window.history.replaceState(null, '', `${window.location.pathname}${hash}`)
+  }
+}
+
 export function SettingsPage() {
-  const { hasRole } = useAuth()
+  const { hasRole, mustChangePassword } = useAuth()
   const isAdmin = hasRole(UserRole.Admin)
   const { users } = useServices()
   const query = useAsyncResource(
@@ -61,32 +72,50 @@ export function SettingsPage() {
     { invalidateOn: isAdmin ? (['users'] as const) : [] },
   )
 
-  const [section, setSection] = useState<SettingsSection>(() =>
-    typeof window !== 'undefined'
-      ? parseSection(window.location.hash, isAdmin)
-      : 'profile',
+  const [section, setSection] = useState<SettingsSection>(() => {
+    if (typeof window === 'undefined') return 'profile'
+    if (mustChangePassword) return 'password'
+    return parseSection(window.location.hash, isAdmin)
+  })
+
+  const applySection = useCallback(
+    (next: SettingsSection, rewriteHash: boolean) => {
+      const resolved =
+        mustChangePassword && next !== 'password' ? 'password' : next
+      setSection(resolved)
+      if (rewriteHash) syncHash(resolved)
+    },
+    [mustChangePassword],
   )
 
   useEffect(() => {
+    if (mustChangePassword) {
+      applySection('password', true)
+      return
+    }
     const next = parseSection(window.location.hash, isAdmin)
-    setSection(next)
-  }, [isAdmin])
+    applySection(next, true)
+  }, [isAdmin, mustChangePassword, applySection])
 
   useEffect(() => {
     function onHash() {
-      setSection(parseSection(window.location.hash, isAdmin))
+      if (mustChangePassword) {
+        applySection('password', true)
+        return
+      }
+      applySection(parseSection(window.location.hash, isAdmin), true)
     }
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
-  }, [isAdmin])
+  }, [isAdmin, mustChangePassword, applySection])
 
-  const selectSection = useCallback((next: SettingsSection) => {
-    setSection(next)
-    const hash = `#settings-${next}`
-    if (window.location.hash !== hash) {
-      window.history.replaceState(null, '', hash)
-    }
-  }, [])
+  const selectSection = useCallback(
+    (next: SettingsSection) => {
+      if (mustChangePassword && next !== 'password') return
+      applySection(next, true)
+    },
+    [applySection, mustChangePassword],
+  )
 
   const nav = useMemo(() => {
     const account = [
@@ -98,26 +127,29 @@ export function SettingsPage() {
       ...(isAdmin
         ? [{ id: 'branding' as const, label: 'Branding' }]
         : []),
-    ]
-    const org = isAdmin
-      ? [
-          { id: 'users' as const, label: 'Users & roles' },
-          { id: 'cep' as const, label: 'CEP rules' },
-          { id: 'actions' as const, label: 'Device actions' },
-        ]
-      : []
-    const reference = isAdmin
-      ? [{ id: 'ops' as const, label: 'Ops notes' }]
-      : []
+    ].filter((item) => !mustChangePassword || item.id === 'password')
+
+    const org =
+      isAdmin && !mustChangePassword
+        ? [
+            { id: 'users' as const, label: 'Users & roles' },
+            { id: 'cep' as const, label: 'CEP rules' },
+            { id: 'actions' as const, label: 'Device actions' },
+          ]
+        : []
+    const reference =
+      isAdmin && !mustChangePassword
+        ? [{ id: 'ops' as const, label: 'Ops notes' }]
+        : []
     return { account, org, reference }
-  }, [isAdmin])
+  }, [isAdmin, mustChangePassword])
 
   return (
     <div className="settings-page">
       <PageHeader
         title="Settings"
         description="Account and portal controls."
-        actions={<BackToDevices />}
+        actions={mustChangePassword ? null : <BackToDevices />}
       />
 
       <div className="settings-shell">
@@ -175,12 +207,8 @@ export function SettingsPage() {
         </aside>
 
         <div className="settings-main">
-          {ACCOUNT_SECTIONS.includes(section) ? (
-            <AccountSettingsPanel
-              section={
-                section as 'profile' | 'admin-email' | 'password' | 'branding'
-              }
-            />
+          {isAccountSection(section) ? (
+            <AccountSettingsPanel section={section} />
           ) : null}
 
           {section === 'users' && isAdmin ? (
@@ -203,7 +231,7 @@ export function SettingsPage() {
                 emptyTitle="No users"
                 emptyMessage="No organization users are registered yet."
                 onRetry={query.reload}
-                loadingLabel="Loading users…"
+                loadingLabel="Loading users..."
               >
                 {(list) => <UserDirectory users={list} />}
               </AsyncBoundary>
