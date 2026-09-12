@@ -9,15 +9,59 @@ import type {
   DeviceCommand,
   LoginCredentials,
   MetricSample,
+  OtpRequestResult,
+  PortalBranding,
+  DeviceActionOverridesPayload,
+  DeviceActionOverrideDto,
   QueueCommandInput,
+  RegisterInput,
+  RegisterPendingResult,
+  ChangeEmailPendingResult,
+  ChangeEmailVerifyResult,
   RunningApp,
   ServiceResponse,
+  UpdateProfileInput,
   User,
 } from '@/domain/types'
 
 /** Authentication contract — HTTP by default; mock when VITE_USE_API=false. */
 export interface IAuthService {
   login(credentials: LoginCredentials): Promise<ServiceResponse<AuthSession>>
+  register(input: RegisterInput): Promise<ServiceResponse<RegisterPendingResult>>
+  verifyRegister(
+    email: string,
+    code: string,
+  ): Promise<ServiceResponse<AuthSession>>
+  resendRegisterOtp(email: string): Promise<ServiceResponse<RegisterPendingResult>>
+  forgotPassword(email: string): Promise<ServiceResponse<{ sent: boolean; message: string }>>
+  requestOtp(email: string): Promise<ServiceResponse<OtpRequestResult>>
+  verifyOtp(
+    email: string,
+    code: string,
+  ): Promise<ServiceResponse<AuthSession>>
+  updateProfile(input: UpdateProfileInput): Promise<ServiceResponse<User>>
+  changePassword(
+    currentPassword: string,
+    newPassword: string,
+  ): Promise<ServiceResponse<User>>
+  requestEmailChange(
+    newEmail: string,
+  ): Promise<ServiceResponse<ChangeEmailPendingResult>>
+  verifyEmailChange(
+    newEmail: string,
+    code: string,
+  ): Promise<ServiceResponse<ChangeEmailVerifyResult>>
+  getBranding(): Promise<ServiceResponse<PortalBranding>>
+  updateBranding(input: {
+    portalName?: string
+    logoDataUrl?: string | null
+  }): Promise<ServiceResponse<PortalBranding>>
+  getDeviceActionOverrides(): Promise<
+    ServiceResponse<DeviceActionOverridesPayload>
+  >
+  updateDeviceActionOverrides(
+    overrides: DeviceActionOverrideDto[],
+  ): Promise<ServiceResponse<DeviceActionOverridesPayload>>
   logout(): Promise<ServiceResponse<void>>
   getSession(): Promise<ServiceResponse<AuthSession | null>>
 }
@@ -53,9 +97,12 @@ export interface IAlertService {
   acknowledgeAlert(alertId: string): Promise<ServiceResponse<Alert>>
 }
 
-/** Org user directory (list-only; invite/password UI not in scope yet). */
+/** Org user directory (admin list + remove viewers). */
 export interface IUserService {
   listUsers(): Promise<ServiceResponse<User[]>>
+  deleteUser(
+    userId: string,
+  ): Promise<ServiceResponse<{ id: string; email: string; deleted: boolean }>>
 }
 
 /** CEP threshold rules (admin). */

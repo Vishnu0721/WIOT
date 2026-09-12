@@ -50,7 +50,7 @@
   --space-5: 1.5rem;
   --space-6: 2rem;
   --space-8: 3rem;
-  --content-max: 1200px;
+  --content-max: 1320px;
 
   /* Motion */
   --ease-nav: 160ms ease;
@@ -69,6 +69,8 @@ html,
 body,
 #root {
   min-height: 100%;
+  max-width: 100%;
+  overflow-x: clip;
 }
 
 body {

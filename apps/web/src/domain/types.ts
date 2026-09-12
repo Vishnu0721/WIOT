@@ -98,12 +98,74 @@ export interface User {
   displayName: string
   role: UserRole
   createdAt: string
+  mustChangePassword?: boolean
+  /** Optional profile photo as a data:image/... URL. */
+  avatarDataUrl?: string | null
+}
+
+export interface UpdateProfileInput {
+  displayName: string
+  /** Pass a data URL to set, `null` to clear, omit to leave unchanged. */
+  avatarDataUrl?: string | null
 }
 
 export interface AuthSession {
   user: User
   token: string
   expiresAt: string
+}
+
+export interface RegisterInput {
+  email: string
+  password: string
+  displayName: string
+  role: UserRole
+}
+
+export interface RegisterPendingResult {
+  sent: boolean
+  message: string
+  email: string
+  dryRun?: boolean
+  expiresInSeconds: number
+}
+
+export interface ChangeEmailPendingResult {
+  sent: boolean
+  message: string
+  newEmail: string
+  dryRun?: boolean
+  expiresInSeconds: number
+}
+
+export interface ChangeEmailVerifyResult {
+  email: string
+  loggedOut: boolean
+  message: string
+}
+
+export interface PortalBranding {
+  portalName: string
+  logoDataUrl: string | null
+}
+
+/** Admin override row from GET/PUT /portal/device-actions (Phase 3). */
+export interface DeviceActionOverrideDto {
+  id: string
+  label?: string | null
+  enabled?: boolean | null
+  platforms?: DevicePlatform[] | null
+  requiresCapabilities?: string[] | null
+  excludeDeviceIds?: string[] | null
+  excludeTags?: string[] | null
+  adminOnly?: boolean | null
+  sortOrder?: number | null
+  icon?: string | null
+}
+
+export interface DeviceActionOverridesPayload {
+  overrides: DeviceActionOverrideDto[]
+  updatedAt?: string | null
 }
 
 export interface DeviceVitals {
@@ -116,6 +178,12 @@ export interface DeviceVitals {
   rdpSessionCount?: number
 }
 
+/**
+ * Optional agent-reported command capabilities.
+ * When omitted/null, action resolver uses legacy mode (platform rules only).
+ */
+export type DeviceCapabilities = Record<string, boolean>
+
 export interface Device {
   id: string
   name: string
@@ -125,6 +193,8 @@ export interface Device {
   lastSeenAt: string
   vitals: DeviceVitals
   tags: string[]
+  /** Present only when the agent (or admin) has reported capabilities. */
+  capabilities?: DeviceCapabilities | null
 }
 
 export interface MetricSample {
@@ -237,6 +307,13 @@ export interface AssistantChatReply {
 export interface LoginCredentials {
   email: string
   password: string
+}
+
+export interface OtpRequestResult {
+  sent: boolean
+  message: string
+  dryRun: boolean
+  expiresInSeconds: number
 }
 
 /** Provenance for fleet reads (API live/cache or browser fallback). */

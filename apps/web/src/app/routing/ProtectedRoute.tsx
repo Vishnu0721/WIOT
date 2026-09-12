@@ -4,7 +4,7 @@ import { useAuth } from '@/app/providers/useAuth'
 import { UserRole } from '@/domain/types'
 
 export function ProtectedRoute() {
-  const { isAuthenticated, isLoading } = useAuth()
+  const { isAuthenticated, isLoading, mustChangePassword } = useAuth()
   const location = useLocation()
 
   if (isLoading) {
@@ -17,6 +17,14 @@ export function ProtectedRoute() {
 
   if (!isAuthenticated) {
     return <Navigate to="/login" replace state={{ from: location.pathname }} />
+  }
+
+  if (
+    mustChangePassword &&
+    location.pathname !== '/settings' &&
+    !location.pathname.startsWith('/settings/')
+  ) {
+    return <Navigate to="/settings" replace />
   }
 
   return <Outlet />

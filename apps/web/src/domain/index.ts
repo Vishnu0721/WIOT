@@ -17,6 +17,7 @@ export type {
   Device,
   DeviceVitals,
   LoginCredentials,
+  OtpRequestResult,
   MetricSample,
   RunningApp,
   ServiceError,

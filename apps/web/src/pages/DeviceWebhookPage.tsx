@@ -11,8 +11,8 @@ import { getDeviceLabel } from '@/shared/lib/deviceDisplay'
 import { DeviceCommands } from '@/features/devices/DeviceCommands'
 
 /**
- * Webhook command surface for one device.
- * Opened from the devices list ⋮ → Webhook (admin).
+ * Advanced webhook command surface for one device.
+ * Day-to-day commands live on the Devices list expand panel (Phase 1–2).
  */
 export function DeviceWebhookPage() {
   const { deviceId = '' } = useParams()
@@ -64,8 +64,8 @@ export function DeviceWebhookPage() {
         }
         description={
           deviceLabel
-            ? `Send Restart, OTA, or Reset RDP · ID ${deviceLabel.shortId}`
-            : 'Send commands to the registered OS agent webhook.'
+            ? `Advanced queue tools · ID ${deviceLabel.shortId}. Prefer ▼ on Devices for day-to-day commands.`
+            : 'Advanced command queue. Prefer the Devices list expand panel for day-to-day ops.'
         }
         actions={
           <>
@@ -73,7 +73,7 @@ export function DeviceWebhookPage() {
               className="btn btn--secondary"
               to={`/devices/${encodeURIComponent(deviceId)}`}
             >
-              Device detail
+              Charts &amp; apps
             </Link>
             <BackToDevices />
           </>

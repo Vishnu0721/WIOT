@@ -190,6 +190,10 @@ npm run dev
 
 Open **http://127.0.0.1:5173**
 
+- Guests land on the **public home** (`/`)
+- **Sign in** → `/login` (password or email code)
+- After login → **Devices** (`/devices`)
+
 #### Demo login
 
 | Email | Password | Role | Display name |
@@ -201,6 +205,18 @@ With Mongo configured, users are stored in Atlas `portal_users` (seeded once whe
 Accounts still on the old shared password `wiot-demo` are upgraded automatically on API start; if you already changed a password, it is left alone.
 
 Password field on the login page starts **empty** (type it, or use a password saved in the browser).
+
+**Email code login (optional):** set Noteify keys in **`services/api/.env`** only (never `VITE_*`):
+
+```env
+NOTEIFY_API_KEY=<your-key>
+NOTEIFY_EMAIL_URL=https://noteify.org/email/
+NOTEIFY_TIMEOUT_MS=10000
+# Optional in development: force delivery to your inbox
+NOTEIFY_TEST_EMAIL=you@example.com
+```
+
+Then use the **Code** tab on `/login`. Restart the API after editing `.env`.
 
 ### Step 5 — Confirm live fleet
 
@@ -221,6 +237,7 @@ Or `GET /api/v1/diagnostics/fleet` with an admin JWT.
 
 | Feature | Location |
 |---------|----------|
+| Public product home | **`/`** (guests); signed-in users redirect to Devices |
 | Fleet list + filters | **Devices** |
 | Vitals, metric chart, running apps | **Device detail** (auto-refresh every **10s** while open) |
 | Rename device (display name only) | **Devices** → ⋮ → Edit name |
@@ -228,6 +245,8 @@ Or `GET /api/v1/diagnostics/fleet` with an admin JWT.
 | Process priority | **Device detail** → Running apps → **Set** |
 | Alerts | **Alerts** |
 | CEP rules | **Settings** (admin) |
+| Account profile / password / branding | **Settings** |
+| Admin email change (OTP → forced re-login) | **Settings** (admin only) |
 
 **Rename behavior:** Admin rename updates a portal display label only (`portal_device_aliases` in Atlas). The inventory **ID** stays the agent identity (`device_name` / hostname). Agents can upload repeatedly without creating duplicate rows. Do **not** confuse this with rewriting telemetry `device_name`.
 
@@ -256,6 +275,8 @@ Running apps show **only what the agent uploaded** to Atlas — no portal defaul
 | `WIOT_SECRET_KEY` | JWT signing — **must match realtime** |
 | `WIOT_COMMAND_BACKEND_TOKEN` | Render admin token (server-side commands) |
 | `WIOT_WEBHOOK_AUTH_TOKEN` | Must match agent when webhook auth is enabled |
+| `NOTEIFY_API_KEY` / `NOTEIFY_EMAIL_URL` | Email OTP + temporary password recovery — **API `.env` only** |
+| `WIOT_OTP_DRY_RUN` | `true` only for local smoke (skips Noteify HTTP for OTP and forgot-password) |
 | `WIOT_MONGODB_PORTAL_DEVICE_ALIASES_COLLECTION` | Default `portal_device_aliases` — admin display names |
 | `WIOT_DEMO_FLEET` | Default `false`. Set `true` only for offline demo devices (Build Server, …) |
 
@@ -280,6 +301,7 @@ Individual checks:
 cd services\api
 python scripts\smoke_offline.py
 python scripts\test_mapper_contract.py
+python scripts\test_otp_store.py
 
 # API live (needs running server + login)
 python scripts\smoke.py
@@ -309,6 +331,9 @@ More detail: [`docs/STABILITY.md`](docs/STABILITY.md)
 | **Unnamed device** rows | Agent missing `device_name` | Agent must send hostname as `device_name` on every upload |
 | **Duplicate device after rename** | Old bug rewrote agent `device_name` | Current builds rename via `portal_device_aliases` only. Remove the orphan row (⋮ → Remove). New renames stay stable. |
 | **Login fails after password change** | Still using `wiot-demo`, or API not restarted | Use `Admin@1233` / `Viewer@123`; restart API once so migration can run |
+| **Code login: Email login is not configured** | Missing Noteify key on API | Set `NOTEIFY_API_KEY` (+ URL) in `services/api/.env`, restart API |
+| **Code login: rate limited** | Requested another code too soon | Wait ~60s (`WIOT_OTP_MIN_INTERVAL_SECONDS`) or use Password tab |
+| **Code never arrives** | Noteify/test inbox / spam | Check API logs; in development `NOTEIFY_TEST_EMAIL` overrides recipient |
 | **Running apps empty** but count > 0 | Latest snapshot omitted process list, or name-only legacy shape | Check Atlas doc; agent should upload `{ name, pid, cpu_percent, memory_rss_mb }` objects |
 | **Apps capped at ~200** | Agent truncates upload array | Portal shows what agent stored; raise limit in agent collector |
 | **JWT / Socket.IO auth errors** after config change | `WIOT_SECRET_KEY` mismatch | Use same key in API and realtime `.env`; log in again |
@@ -354,6 +379,10 @@ Do **not** enable these for production or client demos of live agents.
 | Atlas device / metrics / running apps reads | Done |
 | Device detail 10s HTTP poll | Done |
 | Admin rename (display name only; stable agent ID) | Done |
+| Public home + Password/Code login (Noteify OTP) | Done |
+| Register (Admin/Viewer; one admin max) + email verify before user create | Done |
+| Forgot temp password + Settings profile/password/branding | Done |
+| Admin email change (OTP to new inbox) + forced re-sign-in | Done |
 | Threshold alerts + CEP UI | Done |
 | Realtime Socket.IO | Done (optional) |
 | Commands (restart, OTA, RDP, process control) | Done |

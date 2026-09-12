@@ -30,6 +30,11 @@
 - Vite proxy returns JSON `API_UNAVAILABLE` instead of opaque Bad Gateway when :8000 is down
 - Portal `ApiClient` auto-retries GET on 502/503/network blips
 - `useAsyncResource` keeps last good data on background refresh failures (poll blips)
+- Email OTP (Noteify): hashed single-use codes, TTL, rate limit, max attempts; failed sends revoke the challenge; dry-run blocked when `WIOT_ENV=production`
+- Forgot password: temporary password emailed via Noteify; `mustChangePassword` until Settings change; dry-run stores temp for offline smoke
+- Register: Admin or Viewer only; at most one Admin; anyone may register as Viewer
+- Settings: profile + password for all; portal name/logo for Admin
+- Public home (`/`) + Password/Code login; Noteify keys only in `services/api/.env`
 
 ## Stable run order
 1. `.\scripts\start-api.ps1`
@@ -48,9 +53,10 @@
 ## Still temporary (by design)
 - Portal `POST /api/v1/telemetry/batch` is not the Atlas write path (agents use osagent ingest)
 - No user invite / password-change UI yet (demo accounts only; durable in Mongo when configured)
-- Assistant is **data-backed** fleet Q&A — not a generative LLM (out of scope until a provider is chosen)
+- Assistant route is not mounted in the portal UI
 - OTA succeeds only when the agent allow-lists the package host; RDP succeeds only when the agent allow-lists `rdp_reset`
 - Shell / start_process / free_cpu require matching agent allow-list entries or delivery fails clearly
+- OTP challenges are in-process (single API worker); multi-instance deploys need sticky sessions or a shared store
 
 ## Phase map (portal track)
 
@@ -63,12 +69,15 @@
 | 4 | CEP UI + `cep_streaks` | Done |
 | 5 | OTA / RDP portal delivery | Done |
 | 6 | Docs / copy polish | Done |
+| — | Public home + Noteify email code login | Done |
+| — | Register (1 admin) + forgot temp password + Settings branding | Done |
 
 ## Auth durability (Phase 3)
 - With Mongo configured, users live in **`portal_users`** (seeded once with admin/viewer when empty)
 - Without Mongo, users stay in the in-memory demo seed (reset on API restart)
 - Keep **`WIOT_SECRET_KEY` identical** on API and realtime — changing it invalidates all JWTs / Socket.IO sessions
 - Demo passwords: `Admin@1233` (admin) / `Viewer@123` (viewer) for seeded accounts; existing Mongo rows are only upgraded from the old shared `wiot-demo` password and never overwritten if the client already changed them
+- Email code login: `POST /api/v1/auth/otp/request` + `/otp/verify` via Noteify (`NOTEIFY_API_KEY` in API `.env` only)
 
 ## Command history (Phase 1)
 - With Mongo configured, commands are stored in `portal_commands` (portal-owned; separate from osagent `commands`)

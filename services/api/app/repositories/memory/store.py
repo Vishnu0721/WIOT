@@ -65,10 +65,22 @@ class MemoryUserRepository(IUserRepository):
                 return None
             return UserOut.model_validate(user.model_dump(by_alias=True))
 
+    def get_record_by_id(self, user_id: str) -> UserRecord | None:
+        with _STORE_LOCK:
+            return self._users.get(user_id)
+
+    def count_admins(self) -> int:
+        with _STORE_LOCK:
+            return sum(1 for user in self._users.values() if user.role == UserRole.ADMIN)
+
     def upsert(self, user: UserRecord) -> UserRecord:
         with _STORE_LOCK:
             self._users[user.id] = user
             return user
+
+    def delete(self, user_id: str) -> bool:
+        with _STORE_LOCK:
+            return self._users.pop(user_id, None) is not None
 
 
 class MemoryDeviceRepository(IDeviceRepository):

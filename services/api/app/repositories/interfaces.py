@@ -39,7 +39,19 @@ class IUserRepository(ABC):
         raise NotImplementedError
 
     @abstractmethod
+    def get_record_by_id(self, user_id: str) -> UserRecord | None:
+        raise NotImplementedError
+
+    @abstractmethod
     def upsert(self, user: UserRecord) -> UserRecord:
+        raise NotImplementedError
+
+    @abstractmethod
+    def delete(self, user_id: str) -> bool:
+        raise NotImplementedError
+
+    @abstractmethod
+    def count_admins(self) -> int:
         raise NotImplementedError
 
 

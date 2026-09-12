@@ -315,9 +315,11 @@ export function DeviceCommands({ device }: DeviceCommandsProps) {
             <span className="badge badge--webhook">Queue</span>
           </div>
           <p className="panel__subtitle">
-            Commands go through the portal API to{' '}
-            <code>wiot-backend.onrender.com</code>. After send: Pending →
-            Dispatched → Completed. The browser never holds the admin token.
+            Advanced queue view. For day-to-day ops, use{' '}
+            <Link to="/devices">Devices ▼</Link> on the list. Commands here
+            still go through the portal API to{' '}
+            <code>wiot-backend.onrender.com</code> (Pending → Dispatched →
+            Completed). The browser never holds the admin token.
           </p>
         </div>
       </div>

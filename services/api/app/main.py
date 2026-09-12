@@ -113,6 +113,7 @@ def create_app() -> FastAPI:
 
     application.include_router(health.router)
     application.include_router(auth.router, prefix="/api/v1")
+    application.include_router(auth.branding_router, prefix="/api/v1")
     application.include_router(devices.router, prefix="/api/v1")
     application.include_router(diagnostics.router, prefix="/api/v1")
     application.include_router(commands.router, prefix="/api/v1")

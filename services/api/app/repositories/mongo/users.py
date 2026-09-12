@@ -35,6 +35,13 @@ def _ensure_indexes(settings: Settings) -> None:
     try:
         collection.create_index([("id", ASCENDING)], unique=True)
         collection.create_index([("email", ASCENDING)], unique=True)
+        # At most one portal admin (multi-worker safe with the register lock).
+        collection.create_index(
+            [("role", ASCENDING)],
+            unique=True,
+            partialFilterExpression={"role": UserRole.ADMIN.value},
+            name="unique_single_admin",
+        )
         _indexes_ready = True
     except PyMongoError as exc:
         logger.warning("Could not ensure portal_users indexes: %s", exc)
@@ -215,6 +222,25 @@ class MongoUserRepository(IUserRepository):
         record = _doc_to_record(doc)
         return UserOut.model_validate(record.model_dump(by_alias=True))
 
+    def get_record_by_id(self, user_id: str) -> UserRecord | None:
+        collection = get_portal_users_collection(self._settings)
+        try:
+            doc = collection.find_one({"id": user_id})
+        except PyMongoError:
+            logger.exception("Mongo get_record_by_id failed")
+            raise
+        if doc is None:
+            return None
+        return _doc_to_record(doc)
+
+    def count_admins(self) -> int:
+        collection = get_portal_users_collection(self._settings)
+        try:
+            return int(collection.count_documents({"role": UserRole.ADMIN.value}))
+        except PyMongoError:
+            logger.exception("Mongo count_admins failed")
+            raise
+
     def upsert(self, user: UserRecord) -> UserRecord:
         collection = get_portal_users_collection(self._settings)
         payload = user.model_dump(by_alias=True, mode="json")
@@ -226,3 +252,12 @@ class MongoUserRepository(IUserRepository):
             logger.exception("Mongo upsert user failed")
             raise
         return user
+
+    def delete(self, user_id: str) -> bool:
+        collection = get_portal_users_collection(self._settings)
+        try:
+            result = collection.delete_one({"id": user_id})
+        except PyMongoError:
+            logger.exception("Mongo delete user failed")
+            raise
+        return int(result.deleted_count or 0) > 0

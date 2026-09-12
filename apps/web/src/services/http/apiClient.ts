@@ -100,6 +100,12 @@ function sleep(ms: number): Promise<void> {
 }
 
 function friendlyHttpMessage(status: number, statusText: string): string {
+  if (status === 404) {
+    return (
+      'API route not found (404). Restart the portal API on :8000 after pulling ' +
+      'auth changes, then retry.'
+    )
+  }
   if (status === 502 || status === 503 || status === 504) {
     return (
       'Service temporarily unavailable (Bad Gateway / restarting). ' +
@@ -223,13 +229,16 @@ export class ApiClient {
 
       if (!response.ok) {
         if (isErrorPayload(payload)) {
-          return fail(
-            payload.error?.code ?? 'HTTP_ERROR',
-            payload.error?.message ?? friendlyHttpMessage(
-              response.status,
-              response.statusText,
-            ),
-          )
+          const rawMessage =
+            payload.error?.message ??
+            friendlyHttpMessage(response.status, response.statusText)
+          // FastAPI default 404 detail is the literal "Not Found" — make it actionable.
+          const message =
+            response.status === 404 &&
+            /^not found$/i.test(String(rawMessage).trim())
+              ? friendlyHttpMessage(404, response.statusText)
+              : rawMessage
+          return fail(payload.error?.code ?? 'HTTP_ERROR', message)
         }
         if (RETRYABLE_STATUS.has(response.status)) {
           return fail(

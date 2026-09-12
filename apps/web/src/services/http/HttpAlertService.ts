@@ -62,4 +62,13 @@ export class HttpUserService implements IUserService {
   listUsers(): Promise<ServiceResponse<User[]>> {
     return this.client.request<User[]>('/api/v1/users')
   }
+
+  deleteUser(
+    userId: string,
+  ): Promise<ServiceResponse<{ id: string; email: string; deleted: boolean }>> {
+    return this.client.request<{ id: string; email: string; deleted: boolean }>(
+      `/api/v1/users/${encodeURIComponent(userId)}`,
+      { method: 'DELETE' },
+    )
+  }
 }

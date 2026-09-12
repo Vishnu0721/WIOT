@@ -49,6 +49,7 @@ def main() -> int:
     assert mapped_portal.id == "B_Vishnu"
     assert mapped_portal.vitals.cpu_percent == 37.5
     assert mapped_portal.vitals.memory_percent == 75.6
+    assert mapped_portal.capabilities is None
 
     mapped_agent = map_telemetry_doc_to_device(osagent_doc)
     assert mapped_agent is not None
@@ -57,6 +58,20 @@ def main() -> int:
     assert mapped_agent.vitals.thread_count == 3500
     assert mapped_agent.vitals.network_latency_ms == 28.4
     assert mapped_agent.vitals.rdp_session_count is None
+    assert mapped_agent.capabilities is None
+
+    caps_doc = {
+        **portal_doc,
+        "capabilities": {
+            "restart": False,
+            "ota": True,
+            "rdp": True,
+            "ignored": "nope",
+        },
+    }
+    mapped_caps = map_telemetry_doc_to_device(caps_doc)
+    assert mapped_caps is not None
+    assert mapped_caps.capabilities == {"restart": False, "ota": True, "rdp": True}
 
     named_agent = {
         **osagent_doc,

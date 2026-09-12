@@ -70,6 +70,14 @@ def health(settings: Settings = Depends(get_settings)) -> SuccessEnvelope[dict]:
                 "configured": bool(settings.resolved_command_backend_token),
                 "url": settings.resolved_command_backend_url,
             },
+            "auth": {
+                "passwordLogin": True,
+                "emailCodeLogin": bool(
+                    settings.resolved_otp_dry_run or settings.noteify_configured
+                ),
+                "noteifyConfigured": settings.noteify_configured,
+                "otpDryRun": settings.resolved_otp_dry_run,
+            },
             "version": "0.1.0",
         }
     )

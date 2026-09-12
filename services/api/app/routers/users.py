@@ -14,3 +14,16 @@ def list_users(
     uow: UnitOfWork = Depends(get_uow),
 ) -> SuccessEnvelope[list[UserOut]]:
     return SuccessEnvelope(data=UserService(uow).list_users())
+
+
+@router.delete("/{user_id}", response_model=SuccessEnvelope[dict])
+def delete_user(
+    user_id: str,
+    current: AuthenticatedUser = Depends(require_roles(UserRole.ADMIN)),
+    uow: UnitOfWork = Depends(get_uow),
+) -> SuccessEnvelope[dict]:
+    result = UserService(uow).delete_viewer(
+        actor_id=current.user.id,
+        user_id=user_id,
+    )
+    return SuccessEnvelope(data=result)

@@ -126,8 +126,8 @@ export function DeviceDetailPage() {
         title={deviceLabel?.displayName ?? 'Device detail'}
         description={
           deviceLabel
-            ? `ID ${deviceLabel.shortId}`
-            : undefined
+            ? `ID ${deviceLabel.shortId} · charts, apps, and history. Run day-to-day commands from Devices ▼.`
+            : 'Charts, apps, and history. Run day-to-day commands from the Devices list.'
         }
         actions={
           <>

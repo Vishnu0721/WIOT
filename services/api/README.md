@@ -58,6 +58,8 @@ See `.env.example`. Common keys:
 - `WIOT_OTA_ALLOWED_HOSTS` — optional portal pre-check for OTA package hosts
 - `WIOT_SECRET_KEY` — **must match** realtime (JWT + Socket.IO); changing it logs everyone out
 - `WIOT_REALTIME_URL` / `WIOT_REALTIME_NOTIFY_KEY`
+- `NOTEIFY_API_KEY` / `NOTEIFY_EMAIL_URL` — email OTP + forgot-password temp mail (server-side only; never `VITE_*`)
+- `WIOT_OTP_DRY_RUN=true` — local smoke only (never production)
 
 ## Endpoints (v1, selected)
 
@@ -65,6 +67,16 @@ See `.env.example`. Common keys:
 |--------|------|------|
 | GET | `/health` | public |
 | POST | `/api/v1/auth/login` | public |
+| POST | `/api/v1/auth/register` | public (sends email OTP; no user yet) |
+| POST | `/api/v1/auth/register/verify` | public (creates user after OTP) |
+| POST | `/api/v1/auth/register/resend` | public |
+| POST | `/api/v1/auth/forgot-password` | public (emails temporary password) |
+| POST | `/api/v1/auth/otp/request` | public |
+| POST | `/api/v1/auth/otp/verify` | public |
+| GET/PATCH | `/api/v1/auth/me` | JWT (PATCH = display name) |
+| POST | `/api/v1/auth/change-password` | JWT |
+| GET | `/api/v1/portal/branding` | public |
+| PATCH | `/api/v1/portal/branding` | JWT admin |
 | GET | `/api/v1/devices` | JWT |
 | GET/PATCH/DELETE | `/api/v1/devices/{id}` | JWT (mutate admin) |
 | GET | `/api/v1/devices/{id}/metrics` | JWT |

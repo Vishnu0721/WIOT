@@ -11,6 +11,18 @@ from app.schemas import (
 )
 
 
+def _normalize_capabilities(
+    raw: dict[str, bool] | None,
+) -> dict[str, bool] | None:
+    if raw is None:
+        return None
+    out: dict[str, bool] = {}
+    for key, value in raw.items():
+        if isinstance(key, str) and isinstance(value, bool):
+            out[key] = value
+    return out
+
+
 class TelemetryService:
     def __init__(
         self,
@@ -48,9 +60,15 @@ class TelemetryService:
                 lastSeenAt=now,
                 tags=[],
                 vitals=batch.vitals,
+                capabilities=_normalize_capabilities(batch.capabilities),
             )
         else:
             vitals = batch.vitals or existing.vitals
+            # Only update capabilities when the batch explicitly includes the field.
+            if "capabilities" in batch.model_fields_set:
+                capabilities = _normalize_capabilities(batch.capabilities)
+            else:
+                capabilities = existing.capabilities
             device = DeviceOut(
                 id=existing.id,
                 name=existing.name,
@@ -60,6 +78,7 @@ class TelemetryService:
                 lastSeenAt=now,
                 tags=existing.tags,
                 vitals=vitals,
+                capabilities=capabilities,
             )
 
         self._uow.devices.upsert_device(device)

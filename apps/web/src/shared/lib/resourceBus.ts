@@ -7,6 +7,7 @@ export type ResourceKey =
   | 'alerts'
   | 'users'
   | 'cep'
+  | 'device-actions'
 
 type Listener = () => void
 

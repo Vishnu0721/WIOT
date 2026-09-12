@@ -5,8 +5,11 @@ import { RealtimeProvider } from '@/app/providers/RealtimeProvider'
 import { ServicesProvider } from '@/app/providers/ServicesProvider'
 import { AppShell } from '@/app/layout/AppShell'
 import { ProtectedRoute } from '@/app/routing/ProtectedRoute'
+import { ForgotPasswordPage } from '@/pages/ForgotPasswordPage'
+import { HomePage } from '@/pages/HomePage'
 import { LoginPage } from '@/pages/LoginPage'
 import { NotFoundPage } from '@/pages/NotFoundPage'
+import { RegisterPage } from '@/pages/RegisterPage'
 import { ErrorBoundary } from '@/shared/ui/ErrorBoundary'
 
 const DevicesPage = lazy(async () => {
@@ -57,14 +60,13 @@ export default function App() {
           </a>
           <ErrorBoundary title="Portal failed to render">
             <Routes>
+              <Route path="/" element={<HomePage />} />
               <Route path="/login" element={<LoginPage />} />
+              <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+              <Route path="/register" element={<RegisterPage />} />
 
               <Route element={<ProtectedRoute />}>
                 <Route element={<AppShell />}>
-                  <Route
-                    index
-                    element={<Navigate to="/devices" replace />}
-                  />
                   <Route
                     path="devices"
                     element={

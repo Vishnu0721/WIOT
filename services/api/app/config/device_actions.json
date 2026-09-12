@@ -1,0 +1,96 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "id": "restart",
+      "label": "Restart",
+      "commandType": "restart",
+      "platforms": ["windows", "linux"],
+      "requiresCapabilities": ["restart"],
+      "excludeDeviceIds": [],
+      "excludeTags": [],
+      "adminOnly": true,
+      "enabled": true,
+      "sortOrder": 10,
+      "icon": "restart"
+    },
+    {
+      "id": "ota",
+      "label": "OTA update",
+      "commandType": "ota",
+      "platforms": ["windows", "linux"],
+      "requiresCapabilities": ["ota"],
+      "excludeDeviceIds": [],
+      "excludeTags": [],
+      "adminOnly": true,
+      "enabled": true,
+      "sortOrder": 20,
+      "icon": "ota"
+    },
+    {
+      "id": "rdp_reset",
+      "label": "Reset RDP",
+      "commandType": "rdp_reset",
+      "platforms": ["windows"],
+      "requiresCapabilities": ["rdp"],
+      "excludeDeviceIds": [],
+      "excludeTags": [],
+      "adminOnly": true,
+      "enabled": true,
+      "sortOrder": 30,
+      "icon": "rdp"
+    },
+    {
+      "id": "execute_shell",
+      "label": "Execute shell",
+      "commandType": "execute_shell",
+      "platforms": ["windows", "linux"],
+      "requiresCapabilities": ["shell"],
+      "excludeDeviceIds": [],
+      "excludeTags": [],
+      "adminOnly": true,
+      "enabled": true,
+      "sortOrder": 40,
+      "icon": "shell"
+    },
+    {
+      "id": "start_process",
+      "label": "Start process",
+      "commandType": "start_process",
+      "platforms": ["windows", "linux"],
+      "requiresCapabilities": ["process"],
+      "excludeDeviceIds": [],
+      "excludeTags": [],
+      "adminOnly": true,
+      "enabled": true,
+      "sortOrder": 50,
+      "icon": "process"
+    },
+    {
+      "id": "free_cpu",
+      "label": "Free CPU",
+      "commandType": "free_cpu",
+      "platforms": ["windows", "linux"],
+      "requiresCapabilities": ["free_cpu"],
+      "excludeDeviceIds": [],
+      "excludeTags": [],
+      "adminOnly": true,
+      "enabled": true,
+      "sortOrder": 60,
+      "icon": "cpu"
+    },
+    {
+      "id": "shutdown",
+      "label": "Shutdown",
+      "commandType": "shutdown",
+      "platforms": ["windows", "linux"],
+      "requiresCapabilities": ["shutdown"],
+      "excludeDeviceIds": [],
+      "excludeTags": [],
+      "adminOnly": true,
+      "enabled": false,
+      "sortOrder": 70,
+      "icon": "shutdown"
+    }
+  ]
+}

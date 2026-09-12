@@ -167,6 +167,20 @@ def device_id_from_name(device_name: str) -> str:
     return device_name.strip()
 
 
+def _optional_capabilities(doc: dict[str, Any]) -> dict[str, bool] | None:
+    """Passthrough only — missing key means legacy (None). Empty dict is preserved."""
+    raw = doc.get("capabilities")
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        return None
+    out: dict[str, bool] = {}
+    for key, value in raw.items():
+        if isinstance(key, str) and isinstance(value, bool):
+            out[key] = value
+    return out
+
+
 def map_telemetry_doc_to_device(doc: dict[str, Any]) -> DeviceOut | None:
     device_key = resolve_device_key(doc)
     if not device_key:
@@ -191,6 +205,7 @@ def map_telemetry_doc_to_device(doc: dict[str, Any]) -> DeviceOut | None:
             rdpSessionCount=_rdp_count(doc),
         ),
         tags=["agent", "atlas"],
+        capabilities=_optional_capabilities(doc),
     )
 
 

@@ -1,28 +1,101 @@
-import { useCallback, useState } from 'react'
-import { UserRole, type Device } from '@/domain/types'
+import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react'
+import { DeviceStatus, UserRole, type Device } from '@/domain/types'
 import { useAuth } from '@/app/providers/useAuth'
 import { useServices } from '@/app/providers/useServices'
 import { invalidateResources } from '@/shared/lib/resourceBus'
-import { useMediaQuery } from '@/shared/hooks/useMediaQuery'
-import { StatusBadge } from '@/shared/ui/Badges'
 import { DeviceNameCell } from '@/shared/ui/DeviceNameCell'
 import { formatPlatform, formatRelativeTime } from '@/shared/lib/format'
-import { DeviceActionsMenu } from '@/features/devices/DeviceActionsMenu'
+import {
+  DeviceActionsBody,
+  DeviceActionsTrigger,
+} from '@/features/devices/DeviceActionsPanel'
+
+/** Keep expanded card vitals fresh without leaving Devices. */
+const EXPANDED_REFRESH_MS = 15_000
+
+const STATUS_RANK: Record<Device['status'], number> = {
+  [DeviceStatus.Online]: 0,
+  [DeviceStatus.Degraded]: 1,
+  [DeviceStatus.Offline]: 2,
+}
+
+const STATUS_LABEL: Record<Device['status'], string> = {
+  [DeviceStatus.Online]: 'Online',
+  [DeviceStatus.Degraded]: 'Degraded',
+  [DeviceStatus.Offline]: 'Offline',
+}
 
 interface DeviceListProps {
   devices: Device[]
+}
+
+function clampPct(value: number): number {
+  if (!Number.isFinite(value)) return 0
+  return Math.max(0, Math.min(100, value))
+}
+
+/** Arc dial — IoT/KPI style; no horizontal bars. */
+function VitalDial({
+  label,
+  display,
+  percent,
+  tone,
+}: {
+  label: string
+  display: string
+  percent: number
+  tone: 'cpu' | 'mem' | 'net'
+}) {
+  const pct = clampPct(percent)
+  const style = { '--vital-pct': String(pct) } as CSSProperties
+  return (
+    <div className={`vital-dial vital-dial--${tone}`}>
+      <div
+        className="vital-dial__ring"
+        style={style}
+        role="img"
+        aria-label={`${label} ${display}`}
+      >
+        <span className="vital-dial__hole">
+          <span className="vital-dial__value">{display}</span>
+        </span>
+      </div>
+      <span className="vital-dial__label">{label}</span>
+    </div>
+  )
 }
 
 export function DeviceList({ devices }: DeviceListProps) {
   const { hasRole } = useAuth()
   const { devices: deviceService } = useServices()
   const canManage = hasRole(UserRole.Admin)
-  const compact = useMediaQuery('(max-width: 799px)')
   const [busyId, setBusyId] = useState<string | null>(null)
   const [openMenuId, setOpenMenuId] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [actionMessage, setActionMessage] = useState<string | null>(null)
   const closeMenu = useCallback(() => setOpenMenuId(null), [])
+
+  const ordered = useMemo(
+    () =>
+      [...devices].sort((a, b) => {
+        const byStatus = STATUS_RANK[a.status] - STATUS_RANK[b.status]
+        if (byStatus !== 0) return byStatus
+        return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
+      }),
+    [devices],
+  )
+
+  useEffect(() => {
+    if (!openMenuId) return
+
+    function tick() {
+      if (document.visibilityState === 'hidden') return
+      invalidateResources('devices')
+    }
+
+    const timer = window.setInterval(tick, EXPANDED_REFRESH_MS)
+    return () => window.clearInterval(timer)
+  }, [openMenuId])
 
   async function handleEdit(device: Device) {
     const next = window.prompt('Rename device', device.name)
@@ -60,30 +133,28 @@ export function DeviceList({ devices }: DeviceListProps) {
     invalidateResources('devices', 'device', 'alerts')
   }
 
-  function menuFor(device: Device) {
-    return (
-      <DeviceActionsMenu
-        device={device}
-        open={openMenuId === device.id}
-        busy={busyId === device.id}
-        canManage={canManage}
-        onToggle={() =>
-          setOpenMenuId((current) => (current === device.id ? null : device.id))
+  function actionProps(device: Device) {
+    return {
+      device,
+      busy: busyId === device.id,
+      canManage,
+      onClose: closeMenu,
+      onEdit: () => void handleEdit(device),
+      onDelete: () => void handleDelete(device),
+      onFeedback: (message: string, kind: 'ok' | 'error') => {
+        if (kind === 'error') {
+          setActionMessage(null)
+          setActionError(message)
+        } else {
+          setActionError(null)
+          setActionMessage(message)
         }
-        onClose={closeMenu}
-        onEdit={() => void handleEdit(device)}
-        onDelete={() => void handleDelete(device)}
-        onFeedback={(message, kind) => {
-          if (kind === 'error') {
-            setActionMessage(null)
-            setActionError(message)
-          } else {
-            setActionError(null)
-            setActionMessage(message)
-          }
-        }}
-      />
-    )
+      },
+    }
+  }
+
+  function toggleFor(deviceId: string) {
+    setOpenMenuId((current) => (current === deviceId ? null : deviceId))
   }
 
   return (
@@ -99,94 +170,104 @@ export function DeviceList({ devices }: DeviceListProps) {
         </p>
       ) : null}
 
-      {!compact ? (
-        <div className="device-table-wrap">
-          <table className="table">
-            <thead>
-              <tr>
-                <th>Device</th>
-                <th>Platform</th>
-                <th>Status</th>
-                <th>CPU</th>
-                <th>Memory</th>
-                <th>Network</th>
-                <th>Last seen</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {devices.map((device) => (
-                <tr key={device.id}>
-                  <td>
-                    <DeviceNameCell
-                      id={device.id}
-                      name={device.name}
-                      hostname={device.hostname}
-                    />
-                  </td>
-                  <td>{formatPlatform(device.platform)}</td>
-                  <td>
-                    <StatusBadge status={device.status} />
-                  </td>
-                  <td>{device.vitals.cpuPercent}%</td>
-                  <td>{device.vitals.memoryPercent}%</td>
-                  <td>{device.vitals.networkLatencyMs} ms</td>
-                  <td>{formatRelativeTime(device.lastSeenAt)}</td>
-                  <td>{menuFor(device)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ) : (
-        <div className="device-cards">
-          {devices.map((device) => (
-            <article key={device.id} className="device-card">
-              <div className="device-card__top">
-                <DeviceNameCell
-                  id={device.id}
-                  name={device.name}
-                  hostname={device.hostname}
-                  emphasized
+      <div className="fleet-grid" role="list">
+        {ordered.map((device) => {
+          const open = openMenuId === device.id
+          const props = actionProps(device)
+          const stale = device.status === DeviceStatus.Offline
+          const cpu = device.vitals.cpuPercent
+          const mem = device.vitals.memoryPercent
+          const net = device.vitals.networkLatencyMs
+          return (
+            <article
+              key={device.id}
+              role="listitem"
+              className={`fleet-card fleet-card--${device.status}${
+                open ? ' fleet-card--expanded' : ''
+              }${stale ? ' fleet-card--stale' : ''}`}
+            >
+              <div className="fleet-card__top">
+                <div className="fleet-card__identity">
+                  <DeviceNameCell
+                    id={device.id}
+                    name={device.name}
+                    hostname={device.hostname}
+                    emphasized
+                  />
+                </div>
+                <DeviceActionsTrigger
+                  device={device}
+                  open={open}
+                  busy={props.busy}
+                  onToggle={() => toggleFor(device.id)}
                 />
-                <div className="device-card__top-end">
-                  <StatusBadge status={device.status} />
-                  {menuFor(device)}
-                </div>
               </div>
-              <div className="device-card__grid">
-                <div>
-                  <span>Platform</span>
-                  <div>
-                    <strong>{formatPlatform(device.platform)}</strong>
-                  </div>
-                </div>
-                <div>
-                  <span>CPU</span>
-                  <div>
-                    <strong>{device.vitals.cpuPercent}%</strong>
-                  </div>
-                </div>
-                <div>
-                  <span>Memory</span>
-                  <div>
-                    <strong>{device.vitals.memoryPercent}%</strong>
-                  </div>
-                </div>
-                <div>
-                  <span>Network</span>
-                  <div>
-                    <strong>{device.vitals.networkLatencyMs} ms</strong>
-                  </div>
-                </div>
+
+              <div className="fleet-card__meta">
+                <span className="fleet-chip">{formatPlatform(device.platform)}</span>
+                <span className="fleet-card__seen">
+                  {stale ? 'Last seen' : 'Seen'}{' '}
+                  {formatRelativeTime(device.lastSeenAt)}
+                </span>
               </div>
-              <div className="table__meta">
-                Last seen {formatRelativeTime(device.lastSeenAt)}
+
+              <div className="fleet-card__vitals-head">
+                <span>{stale ? 'Last known vitals' : 'Live vitals'}</span>
               </div>
+
+              <div
+                className={`fleet-card__dials${
+                  stale ? ' fleet-card__dials--stale' : ''
+                }`}
+              >
+                <VitalDial
+                  label="CPU"
+                  display={`${Math.round(cpu * 10) / 10}%`}
+                  percent={cpu}
+                  tone="cpu"
+                />
+                <VitalDial
+                  label="Memory"
+                  display={`${Math.round(mem * 10) / 10}%`}
+                  percent={mem}
+                  tone="mem"
+                />
+                <VitalDial
+                  label="Network"
+                  display={`${Math.round(net * 10) / 10} ms`}
+                  percent={net / 2}
+                  tone="net"
+                />
+              </div>
+
+              {open ? (
+                <div className="fleet-card__actions">
+                  <DeviceActionsBody {...props} />
+                </div>
+              ) : null}
+
+              <footer
+                className={`fleet-card__status fleet-card__status--${device.status}`}
+              >
+                <span
+                  className={`fleet-card__pulse fleet-card__pulse--${device.status}`}
+                  aria-hidden="true"
+                />
+                <span className="fleet-card__status-label">
+                  {STATUS_LABEL[device.status]}
+                </span>
+                <span className="fleet-card__status-hint">
+                  {stale
+                    ? 'Not reporting'
+                    : device.status === DeviceStatus.Degraded
+                      ? 'Needs attention'
+                      : 'Reporting'}
+                </span>
+              </footer>
             </article>
-          ))}
-        </div>
-      )}
+          )
+        })}
+      </div>
     </>
   )
 }

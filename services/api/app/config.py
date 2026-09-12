@@ -10,9 +10,10 @@ _API_ROOT = Path(__file__).resolve().parent.parent
 _REPO_ROOT = _API_ROOT.parent.parent
 _ENV_FILE = _API_ROOT / ".env"
 
-# Allow agent-style root `.env` (MONGODB_URI) without forcing secrets into api/.env
-load_dotenv(_REPO_ROOT / ".env", override=False)
-load_dotenv(_ENV_FILE, override=True)
+# Allow agent-style root `.env` (MONGODB_URI) without forcing secrets into api/.env.
+# interpolate=False keeps literal $ characters in secrets (e.g. NOTEIFY_API_KEY).
+load_dotenv(_REPO_ROOT / ".env", override=False, interpolate=False)
+load_dotenv(_ENV_FILE, override=True, interpolate=False)
 
 
 class Settings(BaseSettings):
@@ -64,6 +65,16 @@ class Settings(BaseSettings):
     alert_cpu_percent: float = Field(default=90.0, ge=1.0, le=100.0)
     alert_memory_percent: float = Field(default=90.0, ge=1.0, le=100.0)
     alert_offline_seconds: int = Field(default=300, ge=60, le=86_400)
+    # Noteify email OTP (also read via NOTEIFY_* without WIOT_ prefix — see resolved_*)
+    noteify_api_key: str = ""
+    noteify_email_url: str = ""
+    noteify_timeout_ms: int = Field(default=10_000, ge=1_000, le=30_000)
+    noteify_test_email: str = ""
+    otp_ttl_seconds: int = Field(default=600, ge=60, le=3_600)
+    otp_min_interval_seconds: int = Field(default=60, ge=15, le=600)
+    otp_max_attempts: int = Field(default=5, ge=3, le=20)
+    # Skip Noteify HTTP; keep code only for local smoke (never enable in production)
+    otp_dry_run: bool = False
 
     @field_validator("secret_key", "agent_api_key", "realtime_notify_key")
     @classmethod
@@ -181,6 +192,70 @@ class Settings(BaseSettings):
             for part in raw.split(",")
             if part.strip()
         }
+
+    @property
+    def resolved_noteify_api_key(self) -> str:
+        """Noteify apikey — server-side only (never VITE_*)."""
+        return (
+            self.noteify_api_key
+            or os.getenv("NOTEIFY_API_KEY")
+            or os.getenv("WIOT_NOTEIFY_API_KEY")
+            or ""
+        ).strip()
+
+    @property
+    def resolved_noteify_email_url(self) -> str:
+        return (
+            self.noteify_email_url
+            or os.getenv("NOTEIFY_EMAIL_URL")
+            or os.getenv("WIOT_NOTEIFY_URL")
+            or "https://noteify.org/email/"
+        ).strip()
+
+    @property
+    def resolved_noteify_timeout_seconds(self) -> float:
+        raw_ms = self.noteify_timeout_ms
+        env_ms = os.getenv("NOTEIFY_TIMEOUT_MS") or os.getenv("WIOT_NOTEIFY_TIMEOUT_MS")
+        if env_ms and str(env_ms).strip().isdigit():
+            raw_ms = int(str(env_ms).strip())
+        return max(1.0, min(30.0, float(raw_ms) / 1000.0))
+
+    @property
+    def resolved_noteify_test_email(self) -> str:
+        """Optional forced recipient in development only.
+
+        Ignores empty/placeholder values so a bad NOTEIFY_TEST_EMAIL cannot
+        silently swallow OTP mail (e.g. test_email or quoted junk).
+        """
+        raw = (
+            self.noteify_test_email
+            or os.getenv("NOTEIFY_TEST_EMAIL")
+            or ""
+        ).strip().lower()
+        # Strip ASCII / curly quotes often pasted from docs.
+        raw = raw.strip(" \t\"'`“”‘’")
+        if not raw or "@" not in raw:
+            return ""
+        local, _, domain = raw.partition("@")
+        if not local or "." not in domain:
+            return ""
+        # Reject obvious placeholders.
+        if local in {"test", "test_email", "example", "user", "email"}:
+            return ""
+        return raw
+
+    @property
+    def resolved_otp_dry_run(self) -> bool:
+        if self.otp_dry_run:
+            return True
+        flag = (os.getenv("WIOT_OTP_DRY_RUN") or "").strip().lower()
+        return flag in {"1", "true", "yes", "on"}
+
+    @property
+    def noteify_configured(self) -> bool:
+        return bool(self.resolved_noteify_api_key) and bool(
+            self.resolved_noteify_email_url
+        )
 
 
 @lru_cache

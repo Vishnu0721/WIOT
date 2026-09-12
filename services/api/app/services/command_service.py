@@ -38,6 +38,7 @@ from app.services.command_backend_proxy import (
     CommandBackendProxy,
     remote_backend_enabled,
 )
+from app.services.device_action_policy import assert_command_allowed
 from app.services.device_service import DeviceService
 
 logger = logging.getLogger("wiot.api.commands")
@@ -317,6 +318,11 @@ class CommandService:
         requested_by: UserOut,
     ) -> CommandOut:
         device = self._require_device(device_id)
+        assert_command_allowed(
+            device=device,
+            command_type=payload.type,
+            requested_by=requested_by,
+        )
         ota = self._resolve_ota(payload)
         process = self._resolve_process(payload)
         shell = self._resolve_shell(payload)

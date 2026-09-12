@@ -123,9 +123,10 @@ export function CepRulesPanel() {
   }
 
   return (
-    <section className="panel">
+    <section className="panel panel--settings">
       <div className="panel__header">
         <div>
+          <p className="panel__eyebrow">Automation</p>
           <h2 className="panel__title">CEP alert rules</h2>
           <p className="panel__subtitle">
             Thresholds evaluated against live fleet vitals (CPU %, memory %,

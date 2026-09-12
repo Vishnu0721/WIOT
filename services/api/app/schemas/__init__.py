@@ -101,6 +101,142 @@ class UserOut(ApiModel):
     display_name: str = Field(alias="displayName")
     role: UserRole
     created_at: datetime = Field(alias="createdAt")
+    must_change_password: bool = Field(default=False, alias="mustChangePassword")
+    avatar_data_url: str | None = Field(default=None, alias="avatarDataUrl")
+
+
+class RegisterRequest(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=8, max_length=128)
+    display_name: str = Field(alias="displayName", min_length=1, max_length=80)
+    role: UserRole = UserRole.VIEWER
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class RegisterPendingOut(ApiModel):
+    """Register step 1 — OTP emailed; user row not created yet."""
+
+    sent: bool = True
+    message: str = "Check your email for a verification code to finish registration."
+    email: EmailStr
+    dry_run: bool = Field(default=False, alias="dryRun")
+    expires_in_seconds: int = Field(default=600, alias="expiresInSeconds")
+
+
+class RegisterVerifyIn(BaseModel):
+    email: EmailStr
+    code: str = Field(min_length=4, max_length=12)
+
+
+class RegisterResendIn(BaseModel):
+    email: EmailStr
+
+
+class ChangeEmailRequestIn(BaseModel):
+    new_email: EmailStr = Field(alias="newEmail")
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class ChangeEmailPendingOut(ApiModel):
+    sent: bool = True
+    message: str = "Check the new inbox for a verification code."
+    new_email: EmailStr = Field(alias="newEmail")
+    dry_run: bool = Field(default=False, alias="dryRun")
+    expires_in_seconds: int = Field(default=600, alias="expiresInSeconds")
+
+
+class ChangeEmailVerifyIn(BaseModel):
+    new_email: EmailStr = Field(alias="newEmail")
+    code: str = Field(min_length=4, max_length=12)
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class ChangeEmailVerifyOut(ApiModel):
+    email: EmailStr
+    logged_out: bool = Field(default=True, alias="loggedOut")
+    message: str = (
+        "Admin email updated. Sign in again with your new address."
+    )
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
+
+
+class ForgotPasswordOut(ApiModel):
+    sent: bool = True
+    message: str = (
+        "If an account exists for that email, a temporary password was sent."
+    )
+
+
+class ChangePasswordRequest(BaseModel):
+    # Optional when mustChangePassword is set (e.g. OTP login after forgot-password).
+    current_password: str = Field(default="", alias="currentPassword")
+    new_password: str = Field(alias="newPassword", min_length=8, max_length=128)
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class UpdateProfileRequest(BaseModel):
+    display_name: str = Field(alias="displayName", min_length=1, max_length=80)
+    avatar_data_url: str | None = Field(
+        default=None, alias="avatarDataUrl", max_length=350_000
+    )
+    clear_avatar: bool = Field(default=False, alias="clearAvatar")
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class PortalBrandingOut(ApiModel):
+    portal_name: str = Field(alias="portalName")
+    logo_data_url: str | None = Field(default=None, alias="logoDataUrl")
+
+
+class PortalBrandingUpdate(BaseModel):
+    portal_name: str | None = Field(
+        default=None, alias="portalName", max_length=80
+    )
+    logo_data_url: str | None = Field(
+        default=None, alias="logoDataUrl", max_length=350_000
+    )
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class DeviceActionOverrideOut(ApiModel):
+    """Partial catalog override for one known action id."""
+
+    id: str
+    label: str | None = None
+    enabled: bool | None = None
+    platforms: list[DevicePlatform] | None = None
+    requires_capabilities: list[str] | None = Field(
+        default=None, alias="requiresCapabilities"
+    )
+    exclude_device_ids: list[str] | None = Field(
+        default=None, alias="excludeDeviceIds"
+    )
+    exclude_tags: list[str] | None = Field(default=None, alias="excludeTags")
+    admin_only: bool | None = Field(default=None, alias="adminOnly")
+    sort_order: int | None = Field(default=None, alias="sortOrder")
+    icon: str | None = None
+    # Not applied by the store — kept optional for forward-compatible clients.
+    command_type: CommandType | None = Field(default=None, alias="commandType")
+
+
+class DeviceActionOverridesOut(ApiModel):
+    overrides: list[DeviceActionOverrideOut]
+    updated_at: datetime | None = Field(default=None, alias="updatedAt")
+
+
+class DeviceActionOverridesUpdate(BaseModel):
+    overrides: list[dict] = Field(default_factory=list)
+
+    model_config = ConfigDict(populate_by_name=True)
 
 
 class DeviceOut(ApiModel):
@@ -112,6 +248,8 @@ class DeviceOut(ApiModel):
     last_seen_at: datetime = Field(alias="lastSeenAt")
     vitals: DeviceVitals
     tags: list[str]
+    # Optional agent/admin capability map. None = legacy (no capability gating).
+    capabilities: dict[str, bool] | None = None
 
 
 class DeviceUpdateIn(BaseModel):
@@ -228,6 +366,25 @@ class LoginRequest(BaseModel):
     password: str = Field(min_length=1)
 
 
+class OtpRequestIn(BaseModel):
+    email: EmailStr
+
+
+class OtpVerifyIn(BaseModel):
+    email: EmailStr
+    code: str = Field(min_length=4, max_length=12)
+
+
+class OtpRequestOut(ApiModel):
+    """Generic ack — never reveals whether the email exists."""
+
+    sent: bool = True
+    message: str = "If an account exists for that email, a verification code was sent."
+    # Present only when WIOT_OTP_DRY_RUN=true (local smoke)
+    dry_run: bool = Field(default=False, alias="dryRun")
+    expires_in_seconds: int = Field(default=600, alias="expiresInSeconds")
+
+
 class AuthSessionOut(ApiModel):
     user: UserOut
     token: str
@@ -253,6 +410,8 @@ class TelemetryBatchIn(ApiModel):
         alias="runningApps",
     )
     batch_id: str | None = Field(default=None, alias="batchId")
+    # Optional agent capability map. Omitted → preserve existing / legacy None.
+    capabilities: dict[str, bool] | None = None
 
 
 class CommandCreateIn(BaseModel):
