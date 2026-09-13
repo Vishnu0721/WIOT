@@ -38,4 +38,13 @@ export class HttpCepService implements ICepService {
       },
     )
   }
+
+  deleteRule(
+    ruleId: string,
+  ): Promise<ServiceResponse<{ id: string; deleted: boolean }>> {
+    return this.client.request<{ id: string; deleted: boolean }>(
+      `/api/v1/cep/rules/${encodeURIComponent(ruleId)}`,
+      { method: 'DELETE' },
+    )
+  }
 }

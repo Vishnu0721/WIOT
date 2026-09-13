@@ -98,6 +98,13 @@ export function AppShell({ children }: AppShellProps) {
           <DevDataModeBanner />
           {children ?? <Outlet />}
         </div>
+        <footer className="shell-footer">
+          <div className="shell-footer__inner">
+            <p className="shell-footer__copy">
+              © 2026 {portalName}. All rights reserved.
+            </p>
+          </div>
+        </footer>
       </main>
     </div>
   )

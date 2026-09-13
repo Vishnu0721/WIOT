@@ -1,27 +1,19 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
   DEFAULT_DEVICE_ACTION_CATALOG,
+  isRetiredCatalogActionId,
   mergeDeviceActionCatalog,
   toDeviceActionOverrides,
   type DeviceActionDef,
 } from '@/domain/deviceActions'
 import {
   DevicePlatform,
+  type Device,
   type DeviceActionOverrideDto,
 } from '@/domain/types'
 import { useServices } from '@/app/providers/useServices'
 import { invalidateResources } from '@/shared/lib/resourceBus'
-
-function joinList(values: string[]): string {
-  return values.join(', ')
-}
-
-function splitList(value: string): string[] {
-  return value
-    .split(/[,;\n]/)
-    .map((part) => part.trim())
-    .filter(Boolean)
-}
+import { getDeviceLabel } from '@/shared/lib/deviceDisplay'
 
 function toEditable(action: DeviceActionDef): DeviceActionOverrideDto {
   return {
@@ -38,42 +30,76 @@ function toEditable(action: DeviceActionDef): DeviceActionOverrideDto {
   }
 }
 
-function platformSummary(platforms: DevicePlatform[] | null | undefined): string {
-  const set = new Set(platforms ?? [])
-  const parts: string[] = []
-  if (set.has(DevicePlatform.Windows)) parts.push('Windows')
-  if (set.has(DevicePlatform.Linux)) parts.push('Linux')
-  return parts.length > 0 ? parts.join(' · ') : 'No platforms'
+function isActionOnForDevice(
+  row: DeviceActionOverrideDto,
+  deviceId: string,
+): boolean {
+  if (row.enabled === false) return false
+  return !(row.excludeDeviceIds ?? []).includes(deviceId)
+}
+
+function isPlatformCompatible(
+  row: DeviceActionOverrideDto,
+  platform: DevicePlatform,
+): boolean {
+  return (row.platforms ?? []).includes(platform)
 }
 
 export function DeviceActionsCatalogPanel() {
-  const { auth } = useServices()
+  const { auth, devices: deviceService } = useServices()
   const [rows, setRows] = useState<DeviceActionOverrideDto[]>([])
+  const [fleet, setFleet] = useState<Device[]>([])
   const [loaded, setLoaded] = useState(false)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [expandedId, setExpandedId] = useState<string | null>(null)
-
-  async function load() {
-    setError(null)
-    const result = await auth.getDeviceActionOverrides()
-    if (!result.ok) {
-      setLoaded(false)
-      setError(result.error.message)
-      return
-    }
-    const merged = mergeDeviceActionCatalog(
-      DEFAULT_DEVICE_ACTION_CATALOG,
-      toDeviceActionOverrides(result.data.overrides),
-    )
-    setRows(merged.actions.map(toEditable))
-    setLoaded(true)
-  }
+  const [search, setSearch] = useState('')
 
   useEffect(() => {
+    let cancelled = false
+
+    async function load() {
+      setError(null)
+      const [overridesResult, devicesResult] = await Promise.all([
+        auth.getDeviceActionOverrides(),
+        deviceService.listDevices(),
+      ])
+      if (cancelled) return
+
+      if (!overridesResult.ok) {
+        setLoaded(false)
+        setError(overridesResult.error.message)
+        return
+      }
+      if (!devicesResult.ok) {
+        setLoaded(false)
+        setError(devicesResult.error.message)
+        return
+      }
+      const merged = mergeDeviceActionCatalog(
+        DEFAULT_DEVICE_ACTION_CATALOG,
+        toDeviceActionOverrides(overridesResult.data.overrides),
+      )
+      setRows(
+        merged.actions
+          .filter((action) => !isRetiredCatalogActionId(action.id))
+          .map(toEditable),
+      )
+      setFleet(
+        [...devicesResult.data].sort((a, b) =>
+          getDeviceLabel(a).displayName.localeCompare(
+            getDeviceLabel(b).displayName,
+          ),
+        ),
+      )
+      setLoaded(true)
+    }
+
     void load()
-  }, [auth])
+    return () => {
+      cancelled = true
+    }
+  }, [auth, deviceService])
 
   const sorted = useMemo(
     () =>
@@ -83,23 +109,62 @@ export function DeviceActionsCatalogPanel() {
     [rows],
   )
 
-  function patchRow(id: string, patch: Partial<DeviceActionOverrideDto>) {
-    setRows((current) =>
-      current.map((row) => (row.id === id ? { ...row, ...patch } : row)),
-    )
-  }
+  const filteredFleet = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    if (!q) return fleet
+    return fleet.filter((device) => {
+      const label = getDeviceLabel(device).displayName.toLowerCase()
+      return (
+        label.includes(q) ||
+        device.id.toLowerCase().includes(q) ||
+        device.platform.toLowerCase().includes(q) ||
+        (device.hostname ?? '').toLowerCase().includes(q)
+      )
+    })
+  }, [fleet, search])
 
-  function togglePlatform(id: string, platform: DevicePlatform) {
+  function setDeviceActionEnabled(
+    actionId: string,
+    deviceId: string,
+    enabled: boolean,
+  ) {
     setRows((current) =>
       current.map((row) => {
-        if (row.id !== id) return row
-        const platforms = new Set(row.platforms ?? [])
-        if (platforms.has(platform)) platforms.delete(platform)
-        else platforms.add(platform)
-        const next = [...platforms]
+        if (row.id !== actionId) return row
+
+        const fleetIds = new Set(fleet.map((device) => device.id))
+        const previous = row.excludeDeviceIds ?? []
+        const preserved = previous.filter((id) => !fleetIds.has(id))
+        const excludedFleet = new Set(
+          previous.filter((id) => fleetIds.has(id)),
+        )
+
+        if (enabled) {
+          excludedFleet.delete(deviceId)
+          return {
+            ...row,
+            enabled: true,
+            excludeDeviceIds: [...preserved, ...excludedFleet],
+          }
+        }
+
+        excludedFleet.add(deviceId)
+        const compatibleFleet = fleet.filter((device) =>
+          isPlatformCompatible(row, device.platform),
+        )
+        const anyStillOn = compatibleFleet.some(
+          (device) =>
+            device.id === deviceId
+              ? false
+              : !excludedFleet.has(device.id),
+        )
+
         return {
           ...row,
-          platforms: next.length > 0 ? next : [platform],
+          enabled: anyStillOn ? row.enabled !== false : false,
+          excludeDeviceIds: anyStillOn
+            ? [...preserved, ...excludedFleet]
+            : [...preserved],
         }
       }),
     )
@@ -109,7 +174,8 @@ export function DeviceActionsCatalogPanel() {
     setBusy(true)
     setMessage(null)
     setError(null)
-    const result = await auth.updateDeviceActionOverrides(rows)
+    const payload = rows.filter((row) => !isRetiredCatalogActionId(row.id))
+    const result = await auth.updateDeviceActionOverrides(payload)
     setBusy(false)
     if (!result.ok) {
       setError(result.error.message)
@@ -119,9 +185,13 @@ export function DeviceActionsCatalogPanel() {
       DEFAULT_DEVICE_ACTION_CATALOG,
       toDeviceActionOverrides(result.data.overrides),
     )
-    setRows(merged.actions.map(toEditable))
+    setRows(
+      merged.actions
+        .filter((action) => !isRetiredCatalogActionId(action.id))
+        .map(toEditable),
+    )
     invalidateResources('device-actions')
-    setMessage('Catalog saved. Devices will use the updated actions.')
+    setMessage('Device Action Catalog saved. Devices will refresh allow lists.')
   }
 
   async function onResetDefaults() {
@@ -139,7 +209,6 @@ export function DeviceActionsCatalogPanel() {
       return
     }
     setRows(DEFAULT_DEVICE_ACTION_CATALOG.actions.map(toEditable))
-    setExpandedId(null)
     invalidateResources('device-actions')
     setMessage('Overrides cleared. Bundled defaults are active again.')
   }
@@ -148,11 +217,11 @@ export function DeviceActionsCatalogPanel() {
     <section className="panel panel--settings">
       <div className="panel__header">
         <div>
-          <p className="panel__eyebrow">Fleet</p>
-          <h2 className="panel__title">Device actions catalog</h2>
+          <p className="panel__eyebrow">Organization</p>
+          <h2 className="panel__title">Device Action Catalog</h2>
           <p className="panel__subtitle">
-            Turn actions on or off, or expand a row to edit details. Command
-            types stay fixed.
+            Per-device allow list for catalog commands. This does not run
+            commands — it only controls what appears on Devices. Save to apply.
           </p>
         </div>
       </div>
@@ -170,159 +239,104 @@ export function DeviceActionsCatalogPanel() {
 
       {!loaded ? (
         <p className="refresh-note">Loading catalog…</p>
+      ) : fleet.length === 0 ? (
+        <p className="refresh-note">
+          No enrolled devices yet. Connect an agent to configure per-device
+          commands.
+        </p>
       ) : (
-        <ul className="dac-list">
-          {sorted.map((row) => {
-            const open = expandedId === row.id
-            const enabled = row.enabled !== false
-            return (
-              <li
-                key={row.id}
-                className={`dac-row${open ? ' dac-row--open' : ''}${
-                  enabled ? '' : ' dac-row--off'
-                }`}
-              >
-                <div className="dac-row__summary">
-                  <button
-                    type="button"
-                    className="dac-row__expand"
-                    aria-expanded={open}
-                    aria-controls={`dac-editor-${row.id}`}
-                    onClick={() =>
-                      setExpandedId((current) =>
-                        current === row.id ? null : row.id,
-                      )
-                    }
-                  >
-                    <span className="dac-row__chevron" aria-hidden="true" />
-                    <span className="dac-row__titles">
-                      <strong className="dac-row__label">
-                        {row.label || row.id}
-                      </strong>
-                      <span className="dac-row__meta">
-                        {row.id} · {platformSummary(row.platforms)}
-                        {row.adminOnly === false ? ' · all roles' : ''}
-                      </span>
-                    </span>
-                  </button>
-                  <label
-                    className="dac-toggle"
-                    onClick={(event) => event.stopPropagation()}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={enabled}
-                      onChange={(event) =>
-                        patchRow(row.id, { enabled: event.target.checked })
-                      }
-                    />
-                    <span>{enabled ? 'On' : 'Off'}</span>
-                  </label>
-                </div>
-
-                {open ? (
-                  <div
-                    id={`dac-editor-${row.id}`}
-                    className="dac-row__editor"
-                  >
-                    <label className="field">
-                      <span>Label</span>
-                      <input
-                        className="field__control"
-                        value={row.label ?? ''}
-                        onChange={(event) =>
-                          patchRow(row.id, { label: event.target.value })
-                        }
-                      />
-                    </label>
-
-                    <div className="dac-platforms">
-                      <span>Platforms</span>
-                      <label>
-                        <input
-                          type="checkbox"
-                          checked={(row.platforms ?? []).includes(
-                            DevicePlatform.Windows,
-                          )}
-                          onChange={() =>
-                            togglePlatform(row.id, DevicePlatform.Windows)
-                          }
-                        />
-                        Windows
-                      </label>
-                      <label>
-                        <input
-                          type="checkbox"
-                          checked={(row.platforms ?? []).includes(
-                            DevicePlatform.Linux,
-                          )}
-                          onChange={() =>
-                            togglePlatform(row.id, DevicePlatform.Linux)
-                          }
-                        />
-                        Linux
-                      </label>
-                    </div>
-
-                    <label className="field">
-                      <span>Requires capabilities</span>
-                      <input
-                        className="field__control"
-                        value={joinList(row.requiresCapabilities ?? [])}
-                        onChange={(event) =>
-                          patchRow(row.id, {
-                            requiresCapabilities: splitList(event.target.value),
-                          })
-                        }
-                        placeholder="restart, ota, …"
-                      />
-                    </label>
-
-                    <div className="dac-row__grid">
-                      <label className="field">
-                        <span>Exclude device ids</span>
-                        <input
-                          className="field__control"
-                          value={joinList(row.excludeDeviceIds ?? [])}
-                          onChange={(event) =>
-                            patchRow(row.id, {
-                              excludeDeviceIds: splitList(event.target.value),
-                            })
-                          }
-                        />
-                      </label>
-                      <label className="field">
-                        <span>Exclude tags</span>
-                        <input
-                          className="field__control"
-                          value={joinList(row.excludeTags ?? [])}
-                          onChange={(event) =>
-                            patchRow(row.id, {
-                              excludeTags: splitList(event.target.value),
-                            })
-                          }
-                        />
-                      </label>
-                    </div>
-
-                    <label className="dac-toggle">
-                      <input
-                        type="checkbox"
-                        checked={row.adminOnly !== false}
-                        onChange={(event) =>
-                          patchRow(row.id, {
-                            adminOnly: event.target.checked,
-                          })
-                        }
-                      />
-                      Admin only
-                    </label>
-                  </div>
-                ) : null}
-              </li>
-            )
-          })}
-        </ul>
+        <div className="dam">
+          <div className="dam__toolbar">
+            <label className="dam__search">
+              <span className="sr-only">Search devices</span>
+              <input
+                type="search"
+                value={search}
+                placeholder="Search devices by name, id, or platform…"
+                onChange={(event) => setSearch(event.target.value)}
+                autoComplete="off"
+              />
+            </label>
+            <span className="dam__count" aria-live="polite">
+              {filteredFleet.length} of {fleet.length}
+            </span>
+          </div>
+          {filteredFleet.length === 0 ? (
+            <p className="refresh-note" role="status">
+              No devices match “{search.trim()}”.
+            </p>
+          ) : (
+            <div className="dam__scroll">
+              <table className="dam__table">
+                <thead>
+                  <tr>
+                    <th scope="col">Device</th>
+                    {sorted.map((action) => (
+                      <th key={action.id} scope="col" title={action.id}>
+                        {action.label || action.id}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredFleet.map((device) => (
+                    <tr key={device.id}>
+                      <th scope="row">
+                        <span className="dam__device-name">
+                          {getDeviceLabel(device).displayName}
+                        </span>
+                        <span className="dam__device-meta">
+                          {device.platform} · {device.id}
+                        </span>
+                      </th>
+                      {sorted.map((action) => {
+                        const compatible = isPlatformCompatible(
+                          action,
+                          device.platform,
+                        )
+                        const checked =
+                          compatible && isActionOnForDevice(action, device.id)
+                        return (
+                          <td key={action.id}>
+                            {compatible ? (
+                              <label
+                                className={`dam-switch${
+                                  checked ? ' is-on' : ''
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  className="dam-switch__input"
+                                  checked={checked}
+                                  aria-label={`${action.label || action.id} for ${getDeviceLabel(device).displayName}`}
+                                  onChange={(event) =>
+                                    setDeviceActionEnabled(
+                                      action.id,
+                                      device.id,
+                                      event.target.checked,
+                                    )
+                                  }
+                                />
+                                <span
+                                  className="dam-switch__track"
+                                  aria-hidden="true"
+                                >
+                                  <span className="dam-switch__thumb" />
+                                </span>
+                              </label>
+                            ) : (
+                              <span className="dam__cell dam__cell--na">—</span>
+                            )}
+                          </td>
+                        )
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
       )}
 
       <div className="dac-actions">

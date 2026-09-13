@@ -23,7 +23,6 @@ type SettingsSection =
 
 const ACCOUNT_SECTIONS = [
   'profile',
-  'admin-email',
   'password',
   'branding',
 ] as const satisfies readonly AccountSection[]
@@ -34,17 +33,10 @@ function isAccountSection(section: SettingsSection): section is AccountSection {
 
 function parseSection(hash: string, isAdmin: boolean): SettingsSection {
   const raw = hash.replace(/^#/, '').replace(/^settings-/, '')
+  // Legacy deep link: Admin email now lives under Profile.
+  if (raw === 'admin-email') return 'profile'
   const allowed: SettingsSection[] = isAdmin
-    ? [
-        'profile',
-        'admin-email',
-        'password',
-        'branding',
-        'users',
-        'cep',
-        'actions',
-        'ops',
-      ]
+    ? ['profile', 'password', 'branding', 'users', 'cep', 'actions', 'ops']
     : ['profile', 'password']
   if (allowed.includes(raw as SettingsSection)) {
     return raw as SettingsSection
@@ -120,9 +112,6 @@ export function SettingsPage() {
   const nav = useMemo(() => {
     const account = [
       { id: 'profile' as const, label: 'Profile' },
-      ...(isAdmin
-        ? [{ id: 'admin-email' as const, label: 'Admin email' }]
-        : []),
       { id: 'password' as const, label: 'Password' },
       ...(isAdmin
         ? [{ id: 'branding' as const, label: 'Branding' }]
@@ -134,7 +123,7 @@ export function SettingsPage() {
         ? [
             { id: 'users' as const, label: 'Users & roles' },
             { id: 'cep' as const, label: 'CEP rules' },
-            { id: 'actions' as const, label: 'Device actions' },
+            { id: 'actions' as const, label: 'Device Action Catalog' },
           ]
         : []
     const reference =
@@ -244,39 +233,38 @@ export function SettingsPage() {
           ) : null}
 
           {section === 'ops' && isAdmin ? (
-            <section className="panel panel--settings">
+            <section className="panel panel--settings panel--ops">
               <div className="panel__header">
                 <div>
                   <p className="panel__eyebrow">Reference</p>
                   <h2 className="panel__title">Ops notes</h2>
                   <p className="panel__subtitle">
-                    Webhook channel and CEP metric coverage — read-only
-                    guidance.
+                    Quick guidance for webhook channels and CEP metric coverage.
                   </p>
                 </div>
               </div>
               <div className="settings-ops-grid">
-                <article className="settings-ops-card">
+                <article className="settings-ops-card settings-ops-card--webhook">
                   <div className="settings-ops-card__head">
                     <h3>Webhook channel</h3>
                     <span className="badge badge--webhook">Webhook</span>
                   </div>
                   <p>
                     Primary Restart / OTA / RDP / shell actions run from the
-                    Devices list expand panel. Use Advanced commands only for
-                    the full webhook queue and history. OTA needs an HTTPS host
-                    the agent allow-lists; RDP requires the agent to allow-list{' '}
+                    Devices list expand panel. Use Advanced only for the full
+                    webhook queue and history. OTA needs an HTTPS host the
+                    agent allow-lists; RDP requires the agent to allow-list{' '}
                     <code>rdp_reset</code>.
                   </p>
                 </article>
-                <article className="settings-ops-card">
+                <article className="settings-ops-card settings-ops-card--metrics">
                   <div className="settings-ops-card__head">
                     <h3>Evaluated metrics</h3>
                   </div>
                   <p>
-                    CEP rules can use these fleet signals today. Threads, apps,
-                    network, and RDP are shown on devices but are not CEP
-                    metrics yet.
+                    CEP rules can use these fleet signals today. Threads,
+                    apps, network, and RDP are shown on devices but are not
+                    CEP metrics yet.
                   </p>
                   <div className="settings-ops-metrics">
                     {['CPU %', 'Memory %', 'Offline seconds'].map((item) => (

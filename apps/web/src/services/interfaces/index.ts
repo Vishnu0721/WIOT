@@ -113,6 +113,9 @@ export interface ICepService {
     ruleId: string,
     input: CepRulePatchInput,
   ): Promise<ServiceResponse<CepRule>>
+  deleteRule(
+    ruleId: string,
+  ): Promise<ServiceResponse<{ id: string; deleted: boolean }>>
 }
 
 /**

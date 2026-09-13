@@ -4,6 +4,21 @@ Centralized device monitoring and remote management for a Windows/Linux agent fl
 
 This repo is the **Unified Web Portal** track: React UI, FastAPI backend, optional Socket.IO realtime, and MongoDB Atlas reads of agent telemetry.
 
+### Will it work the same after I push?
+
+**Same app behavior for anyone who runs this commit** — UI, routes, catalog rules, and command flows are in the repo.
+
+**Not automatically the same data or secrets.** These stay local (gitignored) and must be configured on each machine:
+
+| Local-only | Effect if missing |
+|------------|-------------------|
+| Atlas `MONGODB_URI` / `WIOT_MONGODB_URI` | Empty or incomplete fleet |
+| `WIOT_COMMAND_BACKEND_TOKEN` | Commands may fail |
+| `WIOT_SECRET_KEY` (+ matching realtime) | Auth / Socket.IO issues |
+| Noteify keys | Email OTP / forgot-password unavailable |
+
+Teammates: clone → set env (see Quick start) → start API then portal → log in. Prefer **`http://127.0.0.1:5173`**. Do **not** commit `.env` files or tokens.
+
 ---
 
 ## Architecture
@@ -238,15 +253,20 @@ Or `GET /api/v1/diagnostics/fleet` with an admin JWT.
 | Feature | Location |
 |---------|----------|
 | Public product home | **`/`** (guests); signed-in users redirect to Devices |
-| Fleet list + filters | **Devices** |
+| Fleet overview + expand-in-place commands | **Devices** (welcome header; masonry cards) |
+| Status / alerts / event logs views | **Devices** metric cards (Active, Alerts, Event logs) |
 | Vitals, metric chart, running apps | **Device detail** (auto-refresh every **10s** while open) |
-| Rename device (display name only) | **Devices** → ⋮ → Edit name |
-| Restart, OTA, RDP, shell, Free CPU | **Devices** → ⋮ → **Webhook** |
+| Rename / remove device | **Devices** → expand card → Rename / Remove |
+| Restart, OTA, Reset RDP, shell, start process, Free CPU | **Devices** → expand card (catalog allow list) |
+| Advanced webhook queue / history | **Devices** → expand → **Advanced** |
 | Process priority | **Device detail** → Running apps → **Set** |
-| Alerts | **Alerts** |
-| CEP rules | **Settings** (admin) |
-| Account profile / password / branding | **Settings** |
-| Admin email change (OTP → forced re-login) | **Settings** (admin only) |
+| Alerts inbox + acknowledge | **Alerts** (Devices Alerts view is triage → open device) |
+| CEP rules | **Settings** → CEP rules (admin) |
+| Per-device command allow list | **Settings** → Device Action Catalog (admin; searchable) |
+| Account profile / password / branding | **Settings** (Admin email change is under **Profile**) |
+| Ops notes (webhook + CEP metrics) | **Settings** → Ops notes (admin) |
+
+**Device Action Catalog:** Controls which catalog commands appear per device. It does **not** invent new command types. **Shutdown** is retired from the portal catalog UI (historical API/agent shutdown may still exist; it is not offered in the matrix).
 
 **Rename behavior:** Admin rename updates a portal display label only (`portal_device_aliases` in Atlas). The inventory **ID** stays the agent identity (`device_name` / hostname). Agents can upload repeatedly without creating duplicate rows. Do **not** confuse this with rewriting telemetry `device_name`.
 
@@ -378,12 +398,16 @@ Do **not** enable these for production or client demos of live agents.
 | Portal UI + live API default | Done |
 | Atlas device / metrics / running apps reads | Done |
 | Device detail 10s HTTP poll | Done |
+| Devices expand commands + masonry fleet layout | Done |
+| Device Action Catalog (per-device allow list + search) | Done |
+| Shutdown retired from portal catalog UI | Done |
 | Admin rename (display name only; stable agent ID) | Done |
 | Public home + Password/Code login (Noteify OTP) | Done |
 | Register (Admin/Viewer; one admin max) + email verify before user create | Done |
 | Forgot temp password + Settings profile/password/branding | Done |
-| Admin email change (OTP to new inbox) + forced re-sign-in | Done |
+| Admin email change under Profile (OTP → forced re-sign-in) | Done |
 | Threshold alerts + CEP UI | Done |
+| Event logs (fleet command history) | Done |
 | Realtime Socket.IO | Done (optional) |
 | Commands (restart, OTA, RDP, process control) | Done |
 | Render command backend proxy | Done |

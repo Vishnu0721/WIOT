@@ -122,6 +122,24 @@ export function CepRulesPanel() {
     await patchRule(rule, { consecutiveEvals })
   }
 
+  async function deleteRule(rule: CepRule) {
+    const confirmed = window.confirm(
+      `Delete CEP rule “${rule.name}”? This cannot be undone.`,
+    )
+    if (!confirmed) return
+    setBusyId(rule.id)
+    setError(null)
+    setMessage(null)
+    const result = await cep.deleteRule(rule.id)
+    setBusyId(null)
+    if (!result.ok) {
+      setError(result.error.message)
+      return
+    }
+    setMessage(`Deleted “${rule.name}”.`)
+    invalidateResources('cep', 'alerts')
+  }
+
   return (
     <section className="panel panel--settings">
       <div className="panel__header">
@@ -210,6 +228,14 @@ export function CepRulesPanel() {
                           onClick={() => void editConsecutive(rule)}
                         >
                           Streak
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn--ghost btn--sm"
+                          disabled={busyId === rule.id}
+                          onClick={() => void deleteRule(rule)}
+                        >
+                          Delete
                         </button>
                       </div>
                     </td>

@@ -35,7 +35,7 @@
       "requiresCapabilities": ["rdp"],
       "excludeDeviceIds": [],
       "excludeTags": [],
-      "adminOnly": true,
+      "adminOnly": false,
       "enabled": true,
       "sortOrder": 30,
       "icon": "rdp"
@@ -74,23 +74,10 @@
       "requiresCapabilities": ["free_cpu"],
       "excludeDeviceIds": [],
       "excludeTags": [],
-      "adminOnly": true,
+      "adminOnly": false,
       "enabled": true,
       "sortOrder": 60,
       "icon": "cpu"
-    },
-    {
-      "id": "shutdown",
-      "label": "Shutdown",
-      "commandType": "shutdown",
-      "platforms": ["windows", "linux"],
-      "requiresCapabilities": ["shutdown"],
-      "excludeDeviceIds": [],
-      "excludeTags": [],
-      "adminOnly": true,
-      "enabled": false,
-      "sortOrder": 70,
-      "icon": "shutdown"
     }
   ]
 }

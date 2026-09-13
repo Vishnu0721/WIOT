@@ -84,4 +84,16 @@ export class MockCepService implements ICepService {
     mockRules[index] = updated
     return ok(updated)
   }
+
+  async deleteRule(
+    ruleId: string,
+  ): Promise<ServiceResponse<{ id: string; deleted: boolean }>> {
+    await delay()
+    const index = mockRules.findIndex((rule) => rule.id === ruleId)
+    if (index < 0) {
+      return fail('CEP_RULE_NOT_FOUND', `CEP rule "${ruleId}" was not found.`)
+    }
+    mockRules.splice(index, 1)
+    return ok({ id: ruleId, deleted: true })
+  }
 }

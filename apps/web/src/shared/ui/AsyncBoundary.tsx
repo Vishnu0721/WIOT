@@ -10,8 +10,6 @@ interface AsyncBoundaryProps<T> {
   onRetry?: () => void
   loadingLabel?: string
   skeletonRows?: number
-  /** When set, replaces the default shimmer rows while loading. */
-  loadingFallback?: ReactNode
   children: (data: T) => ReactNode
 }
 
@@ -25,18 +23,9 @@ export function AsyncBoundary<T>({
   onRetry,
   loadingLabel = 'Loading…',
   skeletonRows = 3,
-  loadingFallback,
   children,
 }: AsyncBoundaryProps<T>) {
   if (isLoading) {
-    if (loadingFallback) {
-      return (
-        <div role="status" aria-live="polite" aria-busy="true">
-          <span className="sr-only">{loadingLabel}</span>
-          {loadingFallback}
-        </div>
-      )
-    }
     return (
       <div className="skeleton-block" role="status" aria-live="polite" aria-busy="true">
         <span className="sr-only">{loadingLabel}</span>

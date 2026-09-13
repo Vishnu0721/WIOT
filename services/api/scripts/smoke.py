@@ -181,6 +181,34 @@ def main() -> None:
             headers=auth,
         )
         assert status == 200, patched
+        status, created = req(
+            "POST",
+            "/api/v1/cep/rules",
+            {
+                "name": "smoke-temp-delete",
+                "metric": "cpu_percent",
+                "operator": "gte",
+                "threshold": 99.5,
+                "severity": "info",
+                "enabled": False,
+                "consecutiveEvals": 1,
+            },
+            headers=auth,
+        )
+        assert status == 200 and created["data"]["id"], created
+        temp_id = created["data"]["id"]
+        status, deleted = req(
+            "DELETE",
+            f"/api/v1/cep/rules/{temp_id}",
+            headers=auth,
+        )
+        assert status == 200 and deleted["data"]["deleted"] is True, deleted
+        status, missing = req(
+            "DELETE",
+            f"/api/v1/cep/rules/{temp_id}",
+            headers=auth,
+        )
+        assert status == 404, missing
         status, viewer_cep = req(
             "GET",
             "/api/v1/cep/rules",

@@ -25,8 +25,14 @@ runtime. `commandType` is never overridden.
 
 - Device **without** `capabilities` → platform / excludes / enabled / role only
   (current fleets keep working).
-- Device **with** `capabilities` map → each `requiresCapabilities` key must be
-  `true` or the command is rejected by the API (not only hidden in the UI).
+- Device **with** `capabilities` map:
+  - Explicit `false` → command denied
+  - Explicit `true` → capability satisfied
+  - **Missing** key → denied for **admin-only** actions; allowed for
+    viewer-safe actions (`adminOnly: false`, e.g. Reset RDP / Free CPU) so
+    partial agent maps do not drop safe commands on refresh
+  - UI and API use the **same** rules (no client-only sticky caps)
+- Per-device denials use `excludeDeviceIds` (Settings → Command policy matrix)
 
 ## Non-catalog commands
 

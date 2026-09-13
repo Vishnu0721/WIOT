@@ -55,6 +55,23 @@ export interface ResolveDeviceActionsInput {
 const COMMAND_TYPES = new Set<string>(Object.values(CommandType))
 const PLATFORMS = new Set<string>(Object.values(DevicePlatform))
 
+/**
+ * Catalog actions retired from the portal UI.
+ * Kept out of defaults and stripped from merges/overrides for stability.
+ * API may still recognize historical command types.
+ */
+export const RETIRED_CATALOG_ACTION_IDS = new Set<string>(['shutdown'])
+
+export function isRetiredCatalogActionId(id: string | null | undefined): boolean {
+  return Boolean(id && RETIRED_CATALOG_ACTION_IDS.has(id))
+}
+
+function withoutRetiredCatalogActions(
+  actions: DeviceActionDef[],
+): DeviceActionDef[] {
+  return actions.filter((action) => !isRetiredCatalogActionId(action.id))
+}
+
 function isCommandType(value: string): value is CommandType {
   return COMMAND_TYPES.has(value)
 }
@@ -86,6 +103,7 @@ export function normalizeDeviceActionCatalog(
     const commandTypeRaw =
       typeof item.commandType === 'string' ? item.commandType : ''
     if (!id || !label || !isCommandType(commandTypeRaw)) continue
+    if (isRetiredCatalogActionId(id)) continue
 
     const platforms = asStringArray(item.platforms).filter(isPlatform)
     if (platforms.length === 0) continue
@@ -108,7 +126,7 @@ export function normalizeDeviceActionCatalog(
     })
   }
 
-  return { version, actions }
+  return { version, actions: withoutRetiredCatalogActions(actions) }
 }
 
 export const DEFAULT_DEVICE_ACTION_CATALOG: DeviceActionCatalog =
@@ -119,12 +137,15 @@ export function mergeDeviceActionCatalog(
   overrides: DeviceActionOverride[] | undefined,
 ): DeviceActionCatalog {
   if (!overrides || overrides.length === 0) {
-    return base
+    return {
+      ...base,
+      actions: withoutRetiredCatalogActions(base.actions),
+    }
   }
 
   const byId = new Map(base.actions.map((action) => [action.id, { ...action }]))
   for (const patch of overrides) {
-    if (!patch.id) continue
+    if (!patch.id || isRetiredCatalogActionId(patch.id)) continue
     const current = byId.get(patch.id)
     if (!current) {
       const normalized = normalizeDeviceActionCatalog({
@@ -155,16 +176,26 @@ export function mergeDeviceActionCatalog(
 
   return {
     version: base.version,
-    actions: [...byId.values()],
+    actions: withoutRetiredCatalogActions([...byId.values()]),
   }
 }
 
-function deviceHasCapability(
-  capabilities: DeviceCapabilities | null | undefined,
+/**
+ * Soft capability check for catalog actions.
+ * - Explicit `true` → allowed
+ * - Explicit `false` → denied
+ * - Missing key → denied for admin-only actions; allowed for viewer-safe
+ *   (`adminOnly: false`) so partial capability maps do not flicker safe cmds.
+ */
+export function isCapabilityRequirementMet(
+  capabilities: DeviceCapabilities,
   key: string,
+  adminOnly: boolean,
 ): boolean {
-  if (!capabilities) return false
-  return capabilities[key] === true
+  const value = capabilities[key]
+  if (value === true) return true
+  if (value === false) return false
+  return !adminOnly
 }
 
 /**
@@ -200,8 +231,11 @@ function isActionAllowedForDevice(
     !isLegacyCapabilities(device.capabilities) &&
     action.requiresCapabilities.length > 0
   ) {
+    const caps = device.capabilities ?? {}
     for (const key of action.requiresCapabilities) {
-      if (!deviceHasCapability(device.capabilities, key)) return false
+      if (!isCapabilityRequirementMet(caps, key, action.adminOnly)) {
+        return false
+      }
     }
   }
 

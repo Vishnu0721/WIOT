@@ -451,6 +451,22 @@ async function main() {
 
   // Phase 0 — device action catalog resolver (no UI wiring yet)
   assert.ok(DEFAULT_DEVICE_ACTION_CATALOG.actions.length >= 6)
+  assert.ok(
+    !DEFAULT_DEVICE_ACTION_CATALOG.actions.some((a) => a.id === 'shutdown'),
+  )
+  const shutdownOverride = mergeDeviceActionCatalog(
+    DEFAULT_DEVICE_ACTION_CATALOG,
+    [
+      {
+        id: 'shutdown',
+        label: 'Shutdown',
+        enabled: true,
+        commandType: CommandType.Shutdown,
+        platforms: [DevicePlatform.Windows],
+      },
+    ],
+  )
+  assert.ok(!shutdownOverride.actions.some((a) => a.id === 'shutdown'))
   assert.equal(isLegacyCapabilities(undefined), true)
   assert.equal(isLegacyCapabilities(null), true)
   assert.equal(isLegacyCapabilities({}), false)
@@ -493,7 +509,10 @@ async function main() {
     device: legacyWindows,
     role: UserRole.Viewer,
   })
-  assert.equal(viewerActions.length, 0)
+  assert.deepEqual(
+    viewerActions.map((a) => a.commandType),
+    [CommandType.RdpReset, CommandType.FreeCpu],
+  )
 
   const noRestartDevice = {
     id: 'dev-lin-gated',
@@ -520,6 +539,34 @@ async function main() {
     }),
     false,
   )
+
+  // Viewer-safe actions stay visible when capability keys are missing
+  // (partial maps) — explicit false still denies.
+  const partialCapsWindows = {
+    id: 'dev-win-partial',
+    platform: DevicePlatform.Windows,
+    tags: ['office'],
+    capabilities: {
+      restart: true,
+      ota: true,
+    },
+  }
+  const viewerPartial = resolveDeviceActions({
+    device: partialCapsWindows,
+    role: UserRole.Viewer,
+  })
+  assert.deepEqual(
+    viewerPartial.map((a) => a.commandType),
+    [CommandType.RdpReset, CommandType.FreeCpu],
+  )
+  const viewerDenied = resolveDeviceActions({
+    device: {
+      ...partialCapsWindows,
+      capabilities: { rdp: false, free_cpu: false },
+    },
+    role: UserRole.Viewer,
+  })
+  assert.equal(viewerDenied.length, 0)
 
   const excluded = resolveDeviceActions({
     device: {

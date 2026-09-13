@@ -27,7 +27,7 @@ def list_commands(
 def queue_command(
     device_id: str,
     payload: CommandCreateIn,
-    current: AuthenticatedUser = Depends(require_roles(UserRole.ADMIN)),
+    current: AuthenticatedUser = Depends(get_current_user),
     uow: UnitOfWork = Depends(get_uow),
 ) -> SuccessEnvelope[CommandOut]:
     command = CommandService(uow).queue(device_id, payload, current.user)

@@ -486,6 +486,30 @@ def main() -> None:
     )
     assert ok_restart_gated is False and "restart" in (reason_rs or "").lower()
 
+    viewer_user = UserOut(
+        id="user-viewer",
+        email="viewer@wiot.app",
+        displayName="Viewer",
+        role=UserRole.VIEWER,
+        createdAt=now,
+    )
+    partial_caps = windows.model_copy(
+        update={"capabilities": {"restart": True, "ota": True}}
+    )
+    ok_rdp_partial, _ = command_allowed_for_device(
+        device=partial_caps,
+        command_type=CommandType.RDP_RESET,
+        requested_by=viewer_user,
+    )
+    assert ok_rdp_partial is True
+    denied_rdp = windows.model_copy(update={"capabilities": {"rdp": False}})
+    ok_rdp_false, reason_rdp_false = command_allowed_for_device(
+        device=denied_rdp,
+        command_type=CommandType.RDP_RESET,
+        requested_by=viewer_user,
+    )
+    assert ok_rdp_false is False and reason_rdp_false
+
     # Non-catalog command remains allowed by policy layer
     ok_stop, _ = command_allowed_for_device(
         device=linux,

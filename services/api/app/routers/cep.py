@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends
 from app.deps import AuthenticatedUser, require_roles
 from app.schemas import (
     CepRuleCreateIn,
+    CepRuleDeleteOut,
     CepRuleOut,
     CepRulePatchIn,
     SuccessEnvelope,
@@ -35,3 +36,11 @@ def patch_cep_rule(
     _: AuthenticatedUser = Depends(require_roles(UserRole.ADMIN)),
 ) -> SuccessEnvelope[CepRuleOut]:
     return SuccessEnvelope(data=CepService().patch_rule(rule_id, payload))
+
+
+@router.delete("/{rule_id}", response_model=SuccessEnvelope[CepRuleDeleteOut])
+def delete_cep_rule(
+    rule_id: str,
+    _: AuthenticatedUser = Depends(require_roles(UserRole.ADMIN)),
+) -> SuccessEnvelope[CepRuleDeleteOut]:
+    return SuccessEnvelope(data=CepService().delete_rule(rule_id))

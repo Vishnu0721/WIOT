@@ -18,7 +18,7 @@ function profileInitial(displayName: string): string {
   return trimmed.slice(0, 1).toUpperCase()
 }
 
-export type AccountSection = 'profile' | 'admin-email' | 'password' | 'branding'
+export type AccountSection = 'profile' | 'password' | 'branding'
 
 interface AccountSettingsPanelProps {
   section: AccountSection
@@ -232,7 +232,7 @@ export function AccountSettingsPanel({ section }: AccountSettingsPanelProps) {
       ) : null}
 
       {section === 'profile' ? (
-      <section className="panel panel--settings">
+      <section className="panel panel--settings panel--profile">
         <div className="panel__header">
           <div>
             <p className="panel__eyebrow">Account</p>
@@ -242,96 +242,104 @@ export function AccountSettingsPanel({ section }: AccountSettingsPanelProps) {
             </p>
           </div>
         </div>
-        <form className="settings-form" onSubmit={onSaveProfile}>
-          <div className="auth-field settings-avatar-field">
-            <span className="settings-field-label">Profile photo</span>
-            <div className="settings-avatar-row">
-              {avatarDataUrl ? (
-                <img
-                  className="settings-avatar-preview"
-                  src={avatarDataUrl}
-                  alt=""
-                  width={64}
-                  height={64}
-                />
-              ) : (
-                <span
-                  className="settings-avatar-preview settings-avatar-preview--initials"
-                  aria-hidden="true"
-                >
-                  {profileInitial(displayName)}
-                </span>
-              )}
-              <div className="settings-avatar-controls">
-                <input
-                  id="settings-avatar"
-                  className="sr-only"
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp,image/gif"
-                  onChange={(event) => {
-                    const file = event.target.files?.[0]
-                    if (!file) return
-                    void fileToDataUrl(file)
-                      .then((dataUrl) => {
-                        if (dataUrl.length > 350_000) {
-                          setProfileErr(
-                            'Photo is too large (max ~250KB encoded). Try a smaller image.',
-                          )
-                          return
-                        }
-                        setAvatarDataUrl(dataUrl)
-                        setProfileErr(null)
-                      })
-                      .catch(() => setProfileErr('Could not read image.'))
-                  }}
-                />
-                <label htmlFor="settings-avatar" className="btn btn--secondary btn--sm">
-                  {avatarDataUrl ? 'Change photo' : 'Upload photo'}
-                </label>
+        <form className="settings-form settings-form--profile" onSubmit={onSaveProfile}>
+          <div className="settings-profile-block">
+            <h3 className="settings-profile-block__title">Photo &amp; name</h3>
+            <div className="auth-field settings-avatar-field">
+              <span className="settings-field-label">Profile photo</span>
+              <div className="settings-avatar-row">
                 {avatarDataUrl ? (
-                  <button
-                    type="button"
-                    className="auth-text-btn"
-                    onClick={() => setAvatarDataUrl(null)}
-                  >
-                    Remove photo
-                  </button>
+                  <img
+                    className="settings-avatar-preview"
+                    src={avatarDataUrl}
+                    alt=""
+                    width={64}
+                    height={64}
+                  />
                 ) : (
-                  <p className="settings-hint">PNG, JPG, or WebP - max ~250KB</p>
+                  <span
+                    className="settings-avatar-preview settings-avatar-preview--initials"
+                    aria-hidden="true"
+                  >
+                    {profileInitial(displayName)}
+                  </span>
                 )}
+                <div className="settings-avatar-controls">
+                  <input
+                    id="settings-avatar"
+                    className="sr-only"
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif"
+                    onChange={(event) => {
+                      const file = event.target.files?.[0]
+                      if (!file) return
+                      void fileToDataUrl(file)
+                        .then((dataUrl) => {
+                          if (dataUrl.length > 350_000) {
+                            setProfileErr(
+                              'Photo is too large (max ~250KB encoded). Try a smaller image.',
+                            )
+                            return
+                          }
+                          setAvatarDataUrl(dataUrl)
+                          setProfileErr(null)
+                        })
+                        .catch(() => setProfileErr('Could not read image.'))
+                    }}
+                  />
+                  <label htmlFor="settings-avatar" className="btn btn--secondary btn--sm">
+                    {avatarDataUrl ? 'Change photo' : 'Upload photo'}
+                  </label>
+                  {avatarDataUrl ? (
+                    <button
+                      type="button"
+                      className="auth-text-btn"
+                      onClick={() => setAvatarDataUrl(null)}
+                    >
+                      Remove photo
+                    </button>
+                  ) : (
+                    <p className="settings-hint">PNG, JPG, or WebP - max ~250KB</p>
+                  )}
+                </div>
+              </div>
+            </div>
+            <div className="auth-field">
+              <label htmlFor="settings-name">Display name</label>
+              <input
+                id="settings-name"
+                value={displayName}
+                onChange={(event) => setDisplayName(event.target.value)}
+                maxLength={80}
+                required
+              />
+            </div>
+          </div>
+
+          <div className="settings-profile-block">
+            <h3 className="settings-profile-block__title">Account details</h3>
+            <div className="settings-readonly-grid">
+              <div className="auth-field">
+                <label htmlFor="settings-email">Email</label>
+                <input
+                  id="settings-email"
+                  value={session?.user.email ?? ''}
+                  disabled
+                  readOnly
+                />
+              </div>
+              <div className="auth-field">
+                <label htmlFor="settings-role">Role</label>
+                <input
+                  id="settings-role"
+                  value={session?.user.role ?? ''}
+                  disabled
+                  readOnly
+                />
               </div>
             </div>
           </div>
-          <div className="auth-field">
-            <label htmlFor="settings-name">Display name</label>
-            <input
-              id="settings-name"
-              value={displayName}
-              onChange={(event) => setDisplayName(event.target.value)}
-              maxLength={80}
-              required
-            />
-          </div>
-          <div className="settings-readonly-grid">
-            <div className="auth-field">
-              <label htmlFor="settings-email">Email</label>
-              <input
-                id="settings-email"
-                value={session?.user.email ?? ''}
-                disabled
-                readOnly
-              />
-            </div>
-            <div className="auth-field">
-              <label htmlFor="settings-role">Role</label>
-              <input
-                id="settings-role"
-                value={session?.user.role ?? ''}
-                disabled
-                readOnly
-              />
-            </div>
-          </div>
+
           {profileErr ? (
             <div className="auth-error" role="alert">
               {profileErr}
@@ -346,102 +354,99 @@ export function AccountSettingsPanel({ section }: AccountSettingsPanelProps) {
             {profileBusy ? 'Saving...' : 'Save profile'}
           </button>
         </form>
-      </section>
-      ) : null}
 
-      {section === 'admin-email' && isAdmin ? (
-        <section className="panel panel--settings">
-          <div className="panel__header">
-            <div>
-              <p className="panel__eyebrow">Security</p>
-              <h2 className="panel__title">Admin email</h2>
-              <p className="panel__subtitle">
-                Change the single admin sign-in address. A code is emailed to the
-                new inbox; after verify you must sign in again.
+        {isAdmin ? (
+          <div className="settings-subpanel">
+            <div className="settings-subpanel__header">
+              <h3 className="settings-subpanel__title">Admin email</h3>
+              <p className="settings-subpanel__subtitle">
+                Change the single admin sign-in address. A code is emailed to
+                the new inbox; after verify you must sign in again.
               </p>
             </div>
-          </div>
-          {!emailCodeSent ? (
-            <form className="settings-form" onSubmit={onRequestEmailChange}>
-              <div className="auth-field">
-                <label htmlFor="settings-new-email">New admin email</label>
-                <input
-                  id="settings-new-email"
-                  type="email"
-                  autoComplete="email"
-                  value={newEmail}
-                  onChange={(event) => setNewEmail(event.target.value)}
-                  required
-                />
-              </div>
-              {emailErr ? (
-                <div className="auth-error" role="alert">
-                  {emailErr}
+            {!emailCodeSent ? (
+              <form className="settings-form" onSubmit={onRequestEmailChange}>
+                <div className="auth-field">
+                  <label htmlFor="settings-new-email">New admin email</label>
+                  <input
+                    id="settings-new-email"
+                    type="email"
+                    autoComplete="email"
+                    value={newEmail}
+                    onChange={(event) => setNewEmail(event.target.value)}
+                    required
+                  />
                 </div>
-              ) : null}
-              {emailMsg && !emailErr ? (
-                <div className="auth-info" role="status">
-                  {emailMsg}
-                </div>
-              ) : null}
-              <button
-                className="btn btn--primary"
-                type="submit"
-                disabled={emailBusy}
-              >
-                {emailBusy ? 'Sending...' : 'Send verification code'}
-              </button>
-            </form>
-          ) : (
-            <form className="settings-form" onSubmit={onVerifyEmailChange}>
-              <div className="auth-field">
-                <label htmlFor="settings-email-code">
-                  Code sent to {newEmail}
-                </label>
-                <input
-                  id="settings-email-code"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  value={emailCode}
-                  onChange={(event) => setEmailCode(event.target.value)}
-                  required
-                />
-              </div>
-              {emailErr ? (
-                <div className="auth-error" role="alert">
-                  {emailErr}
-                </div>
-              ) : null}
-              {emailMsg && !emailErr ? (
-                <div className="auth-info" role="status">
-                  {emailMsg}
-                </div>
-              ) : null}
-              <div className="settings-form__actions">
+                {emailErr ? (
+                  <div className="auth-error" role="alert">
+                    {emailErr}
+                  </div>
+                ) : null}
+                {emailMsg && !emailErr ? (
+                  <div className="auth-info" role="status">
+                    {emailMsg}
+                  </div>
+                ) : null}
                 <button
                   className="btn btn--primary"
                   type="submit"
                   disabled={emailBusy}
                 >
-                  {emailBusy ? 'Verifying...' : 'Verify and sign out'}
+                  {emailBusy ? 'Sending...' : 'Send verification code'}
                 </button>
-                <button
-                  type="button"
-                  className="auth-text-btn"
-                  disabled={emailBusy}
-                  onClick={() => {
-                    setEmailCodeSent(false)
-                    setEmailCode('')
-                    setEmailErr(null)
-                    setEmailMsg(null)
-                  }}
-                >
-                  Use a different email
-                </button>
-              </div>
-            </form>
-          )}
-        </section>
+              </form>
+            ) : (
+              <form className="settings-form" onSubmit={onVerifyEmailChange}>
+                <div className="auth-field">
+                  <label htmlFor="settings-email-code">
+                    Code sent to {newEmail}
+                  </label>
+                  <input
+                    id="settings-email-code"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    value={emailCode}
+                    onChange={(event) => setEmailCode(event.target.value)}
+                    required
+                  />
+                </div>
+                {emailErr ? (
+                  <div className="auth-error" role="alert">
+                    {emailErr}
+                  </div>
+                ) : null}
+                {emailMsg && !emailErr ? (
+                  <div className="auth-info" role="status">
+                    {emailMsg}
+                  </div>
+                ) : null}
+                <div className="settings-form__actions">
+                  <button
+                    className="btn btn--primary"
+                    type="submit"
+                    disabled={emailBusy}
+                  >
+                    {emailBusy ? 'Verifying...' : 'Verify and sign out'}
+                  </button>
+                  <button
+                    type="button"
+                    className="auth-text-btn"
+                    disabled={emailBusy}
+                    onClick={() => {
+                      setEmailCodeSent(false)
+                      setEmailCode('')
+                      setEmailErr(null)
+                      setEmailMsg(null)
+                    }}
+                  >
+                    Use a different email
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        ) : null}
+      </section>
       ) : null}
 
       {section === 'password' ? (

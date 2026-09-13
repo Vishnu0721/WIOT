@@ -70,3 +70,12 @@ class MongoCepStreakRepository:
         except PyMongoError:
             logger.exception("cep_streaks set failed")
             raise
+
+    def delete_for_rule(self, rule_id: str) -> int:
+        collection = get_cep_streaks_collection(self._settings)
+        try:
+            result = collection.delete_many({"ruleId": rule_id})
+        except PyMongoError:
+            logger.exception("cep_streaks delete_for_rule failed")
+            raise
+        return int(result.deleted_count or 0)

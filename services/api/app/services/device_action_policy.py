@@ -139,7 +139,19 @@ def command_allowed_for_device(
         requires = row.get("requiresCapabilities") or []
         if requires and not is_legacy_capabilities(device.capabilities):
             caps = device.capabilities or {}
-            missing = [key for key in requires if caps.get(str(key)) is not True]
+            admin_only = bool(row.get("adminOnly", True))
+            missing: list[str] = []
+            for key in requires:
+                key_s = str(key)
+                value = caps.get(key_s)
+                if value is True:
+                    continue
+                if value is False:
+                    missing.append(key_s)
+                    continue
+                # Missing key: viewer-safe actions stay allowed; admin-only need true.
+                if admin_only:
+                    missing.append(key_s)
             if missing:
                 last_reason = (
                     f'Command "{command_type.value}" requires capabilities: '

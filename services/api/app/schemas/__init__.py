@@ -335,6 +335,12 @@ class CepRulePatchIn(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
 
+class CepRuleDeleteOut(ApiModel):
+    id: str
+    deleted: bool = True
+    deleted_streaks: int = Field(default=0, alias="deletedStreaks")
+
+
 class CommandAckIn(BaseModel):
     """Agent ACK after executing a polled command."""
 

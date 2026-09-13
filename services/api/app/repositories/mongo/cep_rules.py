@@ -133,3 +133,12 @@ class MongoCepRuleRepository:
             logger.exception("CEP save_rule failed")
             raise
         return rule
+
+    def delete_rule(self, rule_id: str) -> bool:
+        collection = get_cep_rules_collection(self._settings)
+        try:
+            result = collection.delete_one({"id": rule_id})
+        except PyMongoError:
+            logger.exception("CEP delete_rule failed")
+            raise
+        return result.deleted_count > 0
