@@ -285,7 +285,10 @@ export function DeviceActionsCatalogPanel() {
                         <span className="dam__device-name">
                           {getDeviceLabel(device).displayName}
                         </span>
-                        <span className="dam__device-meta">
+                        <span
+                          className="dam__device-meta"
+                          title={`${device.platform} · ${device.id}`}
+                        >
                           {device.platform} · {device.id}
                         </span>
                       </th>

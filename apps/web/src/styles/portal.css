@@ -731,7 +731,9 @@
 
 .dam__scroll {
   overflow-x: auto;
+  overflow-y: visible;
   -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   background: var(--color-surface);
@@ -798,6 +800,14 @@
   color: var(--color-text-subtle);
   font-size: 0.72rem;
   font-weight: 500;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  line-height: 1.35;
+}
+
+.dam__device-name {
+  display: block;
+  overflow-wrap: anywhere;
 }
 
 .dam__cell {
@@ -882,8 +892,40 @@
 }
 
 @media (max-width: 900px) {
-  .dam__table {
-    min-width: 36rem;
+  .dam__toolbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .dam__search {
+    flex: 1 1 auto;
+    width: 100%;
+  }
+
+  .dam__count {
+    align-self: flex-start;
+  }
+
+  .dam__table thead th:first-child,
+  .dam__table tbody th {
+    min-width: 8.5rem;
+    max-width: 10.5rem;
+    padding-left: 0.65rem;
+    padding-right: 0.55rem;
+  }
+
+  .dam__scroll {
+    margin-inline: -0.15rem;
+    padding-bottom: 0.15rem;
+  }
+
+  .dam__scroll::after {
+    content: 'Swipe sideways for more commands';
+    display: block;
+    padding: 0.45rem 0.65rem 0.15rem;
+    color: var(--color-text-subtle);
+    font-size: 0.72rem;
+    font-weight: 650;
   }
 }
 
@@ -1023,20 +1065,29 @@
 
 .active-status-list {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.4rem;
+  grid-template-columns: 1fr;
+  gap: 0.35rem;
   margin-top: auto;
   padding-top: 0.65rem;
+}
+
+@media (min-width: 420px) {
+  .active-status-list {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.4rem;
+  }
 }
 
 .active-status-list__item {
   appearance: none;
   display: grid;
-  gap: 0.15rem;
-  justify-items: center;
-  text-align: center;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.35rem 0.65rem;
+  justify-items: stretch;
+  text-align: left;
   min-width: 0;
-  padding: 0.45rem 0.3rem;
+  padding: 0.45rem 0.55rem;
   border: 1px solid rgb(226 232 240 / 0.95);
   border-radius: var(--radius-sm);
   background: rgb(248 250 252 / 0.85);
@@ -1050,12 +1101,29 @@
     box-shadow 0.15s ease;
 }
 
+@media (min-width: 420px) {
+  .active-status-list__item {
+    grid-template-columns: 1fr;
+    justify-items: center;
+    text-align: center;
+    gap: 0.15rem;
+    padding: 0.45rem 0.3rem;
+  }
+}
+
 .active-status-list__item span {
-  font-size: 0.68rem;
+  font-size: 0.72rem;
   font-weight: 650;
   color: var(--color-text-muted);
   letter-spacing: 0.02em;
   text-transform: uppercase;
+  overflow-wrap: anywhere;
+}
+
+@media (min-width: 420px) {
+  .active-status-list__item span {
+    font-size: 0.68rem;
+  }
 }
 
 .active-status-list__item strong {
@@ -1063,6 +1131,13 @@
   font-weight: 750;
   color: var(--color-text);
   line-height: 1;
+  justify-self: end;
+}
+
+@media (min-width: 420px) {
+  .active-status-list__item strong {
+    justify-self: center;
+  }
 }
 
 .active-status-list__item:hover,
@@ -1076,6 +1151,23 @@
 @media (max-width: 699px) {
   .stat-card--metric {
     min-height: 0;
+  }
+
+  .stat-card--active-panel {
+    min-height: 0;
+  }
+
+  .devices-page .page-header h1 {
+    font-size: clamp(1.25rem, 6vw, 1.55rem);
+    line-height: 1.2;
+  }
+
+  .page-header__actions {
+    width: 100%;
+  }
+
+  .page-header__actions .btn {
+    width: 100%;
   }
 }
 

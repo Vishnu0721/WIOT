@@ -1079,14 +1079,86 @@
 @media (max-width: 859px) {
   .home-hero__grid {
     grid-template-columns: 1fr;
+    gap: 1.5rem;
   }
 
-  .home-diagram {
-    display: none;
+  .home-nav__inner {
+    gap: 0.5rem 0.65rem;
+  }
+
+  .home-nav__links {
+    gap: 0.4rem 0.55rem;
+  }
+
+  .home-nav__link,
+  .home-nav__cta {
+    font-size: 0.82rem;
+  }
+
+  .home-nav__cta {
+    padding: 0.4rem 0.75rem;
   }
 
   .home-health {
-    display: none;
+    display: inline-flex;
+    font-size: 0.72rem;
+    padding: 0.28rem 0.55rem;
+  }
+
+  /* Compact neurons diagram under hero copy on phones */
+  .home-diagram {
+    display: grid;
+    max-width: min(100%, 22rem);
+    margin-top: 0.25rem;
+    gap: 0.75rem;
+    padding-bottom: 0;
+  }
+
+  .home-diagram__box {
+    max-width: 18.5rem;
+    margin-inline: auto;
+  }
+
+  .home-diagram__core {
+    width: 4.35rem;
+    height: 4.35rem;
+    font-size: 0.78rem;
+    box-shadow:
+      0 0 0 6px rgb(61 107 245 / 0.08),
+      0 0 28px rgb(61 107 245 / 0.35);
+  }
+
+  .home-diagram__bubble {
+    width: 2.35rem;
+    height: 2.35rem;
+  }
+
+  .home-diagram__bubble svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  .home-diagram__label {
+    padding: 0.2rem 0.4rem;
+    max-width: 5.5rem;
+  }
+
+  .home-diagram__name {
+    font-size: 0.68rem;
+  }
+
+  .home-diagram__status {
+    font-size: 0.62rem;
+  }
+
+  .home-diagram__ring--inner {
+    width: 52%;
+    height: 52%;
+  }
+
+  .home-diagram__ring--outer {
+    width: 78%;
+    height: 78%;
   }
 }
 

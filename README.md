@@ -8,16 +8,60 @@ This repo is the **Unified Web Portal** track: React UI, FastAPI backend, option
 
 **Same app behavior for anyone who runs this commit** — UI, routes, catalog rules, and command flows are in the repo.
 
-**Not automatically the same data or secrets.** These stay local (gitignored) and must be configured on each machine:
+**Not automatically the same data or secrets.** These stay local (gitignored) and must be configured on each machine / host:
 
 | Local-only | Effect if missing |
 |------------|-------------------|
 | Atlas `MONGODB_URI` / `WIOT_MONGODB_URI` | Empty or incomplete fleet |
-| `WIOT_COMMAND_BACKEND_TOKEN` | Commands may fail |
+| `WIOT_COMMAND_BACKEND_TOKEN` | Commands may fail (if using Render path) |
 | `WIOT_SECRET_KEY` (+ matching realtime) | Auth / Socket.IO issues |
+| `WIOT_AGENT_API_KEY` / `WIOT_WEBHOOK_AUTH_TOKEN` | Agent poll / webhook auth mismatch |
 | Noteify keys | Email OTP / forgot-password unavailable |
 
-Teammates: clone → set env (see Quick start) → start API then portal → log in. Prefer **`http://127.0.0.1:5173`**. Do **not** commit `.env` files or tokens.
+Teammates: clone → set env (see **Share with teammates** below) → start API then portal → log in. Prefer **`http://127.0.0.1:5173`**. Do **not** commit `.env` files or tokens.
+
+---
+
+## Share with teammates (deployment / local parity)
+
+**Do not commit `.env` files.** Share secrets out-of-band (1Password, sealed chat, host secrets UI). Teammates copy from `.env.example` and fill values.
+
+### Must share (same Atlas + API = same fleet)
+
+| Where | Variables | Why |
+|-------|-----------|-----|
+| Repo root `.env` **or** `services/api/.env` | `MONGODB_URI` / `WIOT_MONGODB_URI`, `DATABASE_NAME` / `WIOT_MONGODB_DATABASE` | Live devices from Atlas |
+| `services/api/.env` | `WIOT_SECRET_KEY` | JWT signing |
+| `services/api/.env` | `WIOT_AGENT_API_KEY` | Agent poll / claim / ACK |
+| `services/api/.env` | `WIOT_WEBHOOK_AUTH_TOKEN` (must match agent `WEBHOOK_AUTH_TOKEN`) | Webhook auth when enabled |
+| `services/api/.env` | `WIOT_COMMAND_DELIVERY_MODE=queue` (recommended for cloud) | Reliable command delivery |
+| `services/api/.env` | `WIOT_COMMAND_BACKEND_URL` + `WIOT_COMMAND_BACKEND_TOKEN` | Only if you use the Render command backend |
+| `services/api/.env` | `NOTEIFY_API_KEY`, `NOTEIFY_EMAIL_URL` | Email OTP / register / forgot-password |
+| `services/realtime/.env` | **Same** `WIOT_SECRET_KEY` + `WIOT_REALTIME_NOTIFY_KEY` as API | Socket.IO (optional) |
+
+### Agent machines (each device)
+
+Share the **agent** config that points at the same Atlas DB and portal API (tokens above). Poll `deviceId` must be the portal inventory id (usually hostname / `device_name`). Agent code lives on the **`osagent`** branch / install, not this portal repo alone.
+
+### Production / hosted portal (`my.wiot.app`)
+
+| Where | Variables | Notes |
+|-------|-----------|--------|
+| Hosted API | Same Atlas + secrets as above | Set `WIOT_ENV=production`, strong `WIOT_SECRET_KEY`, non-default agent key |
+| Hosted API | `WIOT_CORS_ORIGINS` | Include the real portal origin (e.g. `https://my.wiot.app`) |
+| Hosted web build | `VITE_API_BASE_URL`, `VITE_REALTIME_URL` | Public HTTPS URLs of API / realtime (empty Vite proxy is local-dev only) |
+| Hosted web | `VITE_USE_API=true` | Never ship mock fleet to production |
+
+### Safe to omit / local-only
+
+| Variable | Notes |
+|----------|--------|
+| `NOTEIFY_TEST_EMAIL` | Dev inbox override — leave empty in production |
+| `WIOT_OTP_DRY_RUN` | Must be `false` in production |
+| `WIOT_DEMO_FLEET` | Must stay `false` for real fleets |
+| `VITE_API_BASE_URL=` (empty) | Local Vite proxy only |
+
+Full templates: [`apps/web/.env.example`](apps/web/.env.example), [`services/api/.env.example`](services/api/.env.example), [`services/realtime/.env.example`](services/realtime/.env.example).
 
 ---
 
@@ -105,7 +149,7 @@ Use **three terminals**. Start the **API first**, then optional realtime, then t
 
 ### Step 1 — Configure environment
 
-`.env` files are **gitignored**. After clone you must set Atlas locally (share URIs securely with teammates).
+`.env` files are **gitignored**. After clone you must set Atlas locally (share URIs securely with teammates — see **Share with teammates**).
 
 **Option A — repo root** (recommended for Atlas):
 
@@ -281,7 +325,7 @@ Running apps show **only what the agent uploaded** to Atlas — no portal defaul
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `VITE_USE_API` | `true` (via `.env.development`) | `false` = browser mock devices (offline UI dev only) |
-| `VITE_API_BASE_URL` | empty | Empty = Vite proxy to `:8000`. Set full URL only for direct API access. |
+| `VITE_API_BASE_URL` | empty | Empty = Vite proxy to `:8000`. Set full URL only for direct API access / production builds. |
 | `VITE_REALTIME_ENABLED` | `true` | Socket.IO client |
 | `VITE_REALTIME_URL` | `http://127.0.0.1:8010` | Realtime gateway |
 
@@ -293,8 +337,10 @@ Running apps show **only what the agent uploaded** to Atlas — no portal defaul
 | `WIOT_MONGODB_DATABASE` | Default `wiot` |
 | `WIOT_MONGODB_COLLECTION` | Default `telemetry` |
 | `WIOT_SECRET_KEY` | JWT signing — **must match realtime** |
+| `WIOT_AGENT_API_KEY` | Shared agent poll key — change from default outside local dev |
 | `WIOT_COMMAND_BACKEND_TOKEN` | Render admin token (server-side commands) |
 | `WIOT_WEBHOOK_AUTH_TOKEN` | Must match agent when webhook auth is enabled |
+| `WIOT_COMMAND_DELIVERY_MODE` | Prefer `queue` for cloud hosts |
 | `NOTEIFY_API_KEY` / `NOTEIFY_EMAIL_URL` | Email OTP + temporary password recovery — **API `.env` only** |
 | `WIOT_OTP_DRY_RUN` | `true` only for local smoke (skips Noteify HTTP for OTP and forgot-password) |
 | `WIOT_MONGODB_PORTAL_DEVICE_ALIASES_COLLECTION` | Default `portal_device_aliases` — admin display names |
@@ -344,9 +390,10 @@ More detail: [`docs/STABILITY.md`](docs/STABILITY.md)
 | **Empty devices** after clone | No Atlas URI on API | Set `MONGODB_URI` / `WIOT_MONGODB_URI`, restart API, check `/health` → `storage=mongo+memory` |
 | **Build Server / Edge Gateway** | Browser mock or demo fleet | Remove `VITE_USE_API=false`; set `WIOT_DEMO_FLEET=false`; restart Vite + API |
 | **Login or fetch fails** | API not running, or wrong host | Start API on `:8000`; use **127.0.0.1:5173** not localhost |
+| **Login page empty bottom scroll** | Decorative orbs past viewport (fixed in current CSS) | Hard-refresh; desktop auth locks to `100dvh` |
 | **Bad Gateway** in UI | API restarting or Render cold start | Wait a few seconds; portal retries GETs; command proxy retries 502s |
 | **Cached / stale banner** | Atlas briefly unreachable | API serves last disk cache; fix connectivity; click Refresh |
-| **Commands fail** | Missing Render token or device not enrolled | Set `WIOT_COMMAND_BACKEND_TOKEN` in `services/api/.env` |
+| **Commands fail** | Missing Render token or device not enrolled | Set `WIOT_COMMAND_BACKEND_TOKEN` in `services/api/.env`; confirm agent poll id |
 | **Realtime unreachable** | Gateway not running | Optional — portal still works over HTTP + polling |
 | **Unnamed device** rows | Agent missing `device_name` | Agent must send hostname as `device_name` on every upload |
 | **Duplicate device after rename** | Old bug rewrote agent `device_name` | Current builds rename via `portal_device_aliases` only. Remove the orphan row (⋮ → Remove). New renames stay stable. |
@@ -361,11 +408,11 @@ More detail: [`docs/STABILITY.md`](docs/STABILITY.md)
 ### Fresh clone checklist (teammates / client)
 
 1. Clone repo.
-2. Add **Atlas URI** (root `.env` or `services/api/.env`).
-3. Add **`WIOT_COMMAND_BACKEND_TOKEN`** if using Render commands.
+2. Add **Atlas URI** (root `.env` or `services/api/.env`) — share securely, never commit.
+3. Add agent + command secrets from **Share with teammates**.
 4. `.\scripts\start-api.ps1` → confirm `/health`.
 5. `cd apps\web && npm install && npm run dev` → open **127.0.0.1:5173**.
-6. Log in as `admin@wiot.app` / `Admin@1233`.
+6. Log in as `admin@wiot.app` / `Admin@1233` (or your seeded admin).
 7. Devices list should match your agent fleet in Atlas.
 
 ### Intentional offline / demo mode
@@ -401,6 +448,8 @@ Do **not** enable these for production or client demos of live agents.
 | Devices expand commands + masonry fleet layout | Done |
 | Device Action Catalog (per-device allow list + search) | Done |
 | Shutdown retired from portal catalog UI | Done |
+| Mobile: Active card stack, catalog scroll, home neurons | Done |
+| Auth pages: no empty desktop bottom scroll | Done |
 | Admin rename (display name only; stable agent ID) | Done |
 | Public home + Password/Code login (Noteify OTP) | Done |
 | Register (Admin/Viewer; one admin max) + email verify before user create | Done |

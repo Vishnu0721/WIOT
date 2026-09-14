@@ -60,4 +60,5 @@ scripts/
 - **Devices** is the signed-in home: expand cards for day-to-day commands; Advanced opens webhook tools.
 - **Settings → Device Action Catalog** is a per-device allow list (searchable). Shutdown is retired from that catalog.
 - Admin email change lives under **Settings → Profile**.
-- Live fleet data requires `services/api` + Atlas (`MONGODB_URI`). See repo-root `README.md` and `docs/STABILITY.md`.
+- Auth pages (`/login`, register, forgot) are locked to the viewport on desktop (no empty bottom scroll).
+- Live fleet data requires `services/api` + Atlas (`MONGODB_URI`). Teammate secrets: see **Share with teammates** in the repo-root `README.md`.

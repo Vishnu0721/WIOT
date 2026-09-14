@@ -130,9 +130,9 @@ export function HomePage() {
 
   const healthLabel =
     health === 'online'
-      ? 'API Online'
+      ? 'Portal online'
       : health === 'offline'
-        ? 'API Offline'
+        ? 'Portal offline'
         : 'Checking…'
 
   return (
